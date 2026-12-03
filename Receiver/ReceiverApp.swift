@@ -326,6 +326,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private var screenChangeWork: DispatchWorkItem?
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // File Sharing may have been turned on meanwhile, for backups.
+        backups.refresh { [weak self] in self?.sendSettings() }
         // Back from this Mac's desktop, by the Dock icon.
         if peek?.isAway == true { return peek.comeBack() }
         // Back from System Settings: full screen again.
@@ -475,6 +477,13 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         backups.turnOn { [weak self, weak asker] shared in
             guard let self else { return }
             self.sendSettings()
+            if !shared && self.backups.needsFileSharing {
+                // Turned on by hand, then picked up by the refresh when Tandem comes back.
+                self.getOutOfTheWay()
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension")!)
+                return self.hud.show("Turn on File Sharing here, then come back to Tandem",
+                                     "Then choose Set Up Time Machine on Your \(self.peerKind) from the Tandem menu.")
+            }
             guard shared else {
                 return self.hud.show("The backup folder isn't shared", "Try again from the Tandem menu.")
             }

@@ -61,19 +61,19 @@ enum BackupScripts {
         SHARE='\(shareName)'
         DIR='\(folder)'
 
-        # The account, sharing-only.
-        if ! dscl . -read "/Users/$ACCOUNT" UniqueID >/dev/null 2>&1; then
-          uid=$(dscl . -list /Users UniqueID | awk '$2 >= 501 && $2 < 1000 && $2 > max { max = $2 } END { print (max ? max + 1 : 501) }')
-          dscl . -create "/Users/$ACCOUNT"
-          dscl . -create "/Users/$ACCOUNT" RealName '\(accountName)'
-          dscl . -create "/Users/$ACCOUNT" UniqueID "$uid"
-          dscl . -create "/Users/$ACCOUNT" PrimaryGroupID 20
-          dscl . -create "/Users/$ACCOUNT" UserShell /usr/bin/false
-          dscl . -create "/Users/$ACCOUNT" NFSHomeDirectory /dev/null
+        # The account, sharing-only. Made by sysadminctl, as System Settings does, so it has the
+        # Kerberos identity another Mac signs in to file sharing with. One made with dscl, as the
+        # first 1.4 test build did, has none, so it's made again.
+        if dscl . -read "/Users/$ACCOUNT" UniqueID >/dev/null 2>&1 &&
+           ! dscl . -read "/Users/$ACCOUNT" AuthenticationAuthority 2>/dev/null | grep -q Kerberosv5; then
+          dscl . -delete "/Users/$ACCOUNT"
         fi
-        # SMB can sign in with the NT hash, which macOS only keeps for accounts that ask for it.
-        pwpolicy -u "$ACCOUNT" -sethashtypes SMB-NT on >/dev/null 2>&1 || true
-        dscl . -passwd "/Users/$ACCOUNT" '\(password)'
+        if dscl . -read "/Users/$ACCOUNT" UniqueID >/dev/null 2>&1; then
+          sysadminctl -resetPasswordFor "$ACCOUNT" -newPassword '\(password)' 2>&1
+        else
+          sysadminctl -addUser "$ACCOUNT" -fullName '\(accountName)' -shell /usr/bin/false -home /dev/null -password '\(password)' 2>&1
+        fi
+        dscl . -read "/Users/$ACCOUNT" AuthenticationAuthority | grep -q ShadowHash
         if dscl . -read /Groups/com.apple.access_smb >/dev/null 2>&1; then
           dseditgroup -o edit -a "$ACCOUNT" -t user com.apple.access_smb
         fi
@@ -100,14 +100,15 @@ enum BackupScripts {
           [ -z "$name" ] || dseditgroup -o edit -a "$ACCOUNT" -t user "$name"
         fi
 
-        # File Sharing on, and the server started again to pick up the share.
-        defaults write /Library/Preferences/SystemConfiguration/com.apple.smb.server EnabledServices -array disk
+        # File Sharing on, and the server started again to pick up the share. (Its settings file,
+        # com.apple.smb.server, can't be written from here: macOS keeps it for apps with Full Disk
+        # Access. Nothing needs it changed.)
         launchctl enable system/com.apple.smbd
         launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.smbd.plist 2>/dev/null || true
         launchctl kickstart -k system/com.apple.smbd
 
+        # Whether File Sharing came on is checked afterwards: if it didn't, it's turned on by hand.
         dscl . -read "/SharePoints/$SHARE" timeMachineBackup | grep -q ': 1$'
-        launchctl print system/com.apple.smbd >/dev/null
         echo shared
         """
     }
@@ -127,7 +128,6 @@ enum BackupScripts {
             script += """
             launchctl bootout system/com.apple.smbd 2>/dev/null || true
             launchctl disable system/com.apple.smbd
-            defaults delete /Library/Preferences/SystemConfiguration/com.apple.smb.server EnabledServices 2>/dev/null || true
 
             """
         }

@@ -13,6 +13,9 @@ final class BackupServer {
     private(set) var isSharing = false
     /// macOS is asking for the password, or the scripts are running.
     private(set) var busy = false
+    /// The folder is shared, but File Sharing wouldn't come on, so it's for someone to turn on in
+    /// System Settings.
+    private(set) var needsFileSharing = false
     let hostName = BridgeHostName()
 
     /// The size limit, in GB.
@@ -62,11 +65,13 @@ final class BackupServer {
                 ran = Self.runAsAdministrator(BackupScripts.setUp(password: password, limit: limit), prompt: prompt)
             }
             let now = Self.readIsSharing()
+            let fileSharingOff = ran && Self.shareIsOn() && !Self.fileSharingIsOn()
             DispatchQueue.main.async {
                 self.busy = false
                 if ran && !fileSharingWasOn { self.turnedOnFileSharing = true }
+                self.needsFileSharing = fileSharingOff
                 _ = self.found(now)
-                log("backups: \(now ? "sharing \(BackupScripts.folder), up to \(self.limit) GB" : "not shared")")
+                log("backups: \(now ? "sharing \(BackupScripts.folder), up to \(self.limit) GB" : fileSharingOff ? "shared, but File Sharing is off" : "not shared")")
                 done(now)
             }
         }
@@ -122,6 +127,7 @@ final class BackupServer {
 
     /// True if it changed.
     private func found(_ sharing: Bool) -> Bool {
+        if sharing { needsFileSharing = false }
         hostName.isOn = sharing
         guard sharing != isSharing else { return false }
         isSharing = sharing
@@ -131,8 +137,12 @@ final class BackupServer {
     // MARK: Off the main thread
 
     private static func readIsSharing() -> Bool {
+        shareIsOn() && fileSharingIsOn()
+    }
+
+    private static func shareIsOn() -> Bool {
         let share = run("/usr/bin/dscl", [".", "-read", "/SharePoints/\(BackupScripts.shareName)", "timeMachineBackup"])
-        return share.status == 0 && share.output.contains(": 1") && fileSharingIsOn()
+        return share.status == 0 && share.output.contains(": 1")
     }
 
     private static func fileSharingIsOn() -> Bool {
