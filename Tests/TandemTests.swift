@@ -219,3 +219,73 @@ final class PictureTests: XCTestCase {
         XCTAssertTrue(apply(once, to: renderer))
     }
 }
+
+/// Sharing a folder for the other Mac's Time Machine: the sizes offered, and the scripts run as
+/// an administrator (checked here, not run).
+final class BackupTests: XCTestCase {
+    private let gb = BackupScripts.gigabyte
+
+    func testLimitsLeaveRoomForTheMacItself() {
+        // A 1 TB iMac: macOS counts its Fusion Drive as 1,007.68 GB.
+        XCTAssertEqual(BackupScripts.limitChoices(diskBytes: 1_007_680_512_000), [250, 500, 750, 850])
+        XCTAssertEqual(BackupScripts.limitChoices(diskBytes: 500 * gb), [250, 350])
+        XCTAssertEqual(BackupScripts.limitChoices(diskBytes: 2_000 * gb), [250, 500, 750, 1000, 1500, 1850])
+        XCTAssertEqual(BackupScripts.limitChoices(diskBytes: 200 * gb), [])
+    }
+
+    func testDefaultLimitFitsTheSpaceFree() {
+        XCTAssertEqual(BackupScripts.defaultLimit(diskBytes: 1_007_680_512_000, freeBytes: 976 * gb), 850)
+        XCTAssertEqual(BackupScripts.defaultLimit(diskBytes: 1_007_680_512_000, freeBytes: 700 * gb), 500)
+        XCTAssertEqual(BackupScripts.defaultLimit(diskBytes: 1_007_680_512_000, freeBytes: 120 * gb), 250)
+        XCTAssertNil(BackupScripts.defaultLimit(diskBytes: 200 * gb, freeBytes: 150 * gb))
+    }
+
+    func testPasswordsAreSafeToQuote() {
+        for _ in 0..<50 {
+            let password = BackupScripts.newPassword()
+            XCTAssertEqual(password.count, 24)
+            XCTAssertTrue(BackupScripts.isSafe(password))
+        }
+        XCTAssertFalse(BackupScripts.isSafe("it's"))
+        XCTAssertFalse(BackupScripts.isSafe(""))
+    }
+
+    func testScriptsAreValidShell() throws {
+        let scripts = [
+            BackupScripts.setUp(password: "abc123", limit: 850 * gb),
+            BackupScripts.tearDown(fileSharingOff: true),
+            BackupScripts.tearDown(fileSharingOff: false),
+            BackupScripts.setLimit(500 * gb),
+        ]
+        for script in scripts {
+            let sh = Process()
+            sh.executableURL = URL(fileURLWithPath: "/bin/sh")
+            sh.arguments = ["-n"]
+            let input = Pipe()
+            sh.standardInput = input
+            try sh.run()
+            input.fileHandleForWriting.write(Data(script.utf8))
+            input.fileHandleForWriting.closeFile()
+            sh.waitUntilExit()
+            XCTAssertEqual(sh.terminationStatus, 0, script)
+        }
+    }
+
+    func testTheLimitIsWrittenWhereTimeMachineReadsIt() throws {
+        let script = BackupScripts.setUp(password: "abc123", limit: 850 * gb)
+        XCTAssertTrue(script.contains("\nPLIST\n"), "the here-document must end at the start of a line")
+        XCTAssertTrue(script.contains(".com.apple.TimeMachine.quota.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: Data(BackupScripts.quotaPlist(850 * gb).utf8), format: nil)
+        XCTAssertEqual((plist as? [String: Any])?["GlobalQuota"] as? Int64, 850_000_000_000)
+        XCTAssertTrue(script.contains("timeMachineBackup 1"))
+        XCTAssertTrue(script.contains("-g 000"), "no guests")
+    }
+
+    func testShareURLHasNoPassword() throws {
+        let share = BackupShare(host: "Alexs-iMac-Tandem.local", share: "Tandem Backups", user: "tandembackup",
+                                password: "secret", limit: 850 * gb)
+        XCTAssertEqual(share.url?.absoluteString, "smb://tandembackup@Alexs-iMac-Tandem.local/Tandem%20Backups")
+        let back = try JSONDecoder().decode(BackupShare.self, from: JSONEncoder().encode(share))
+        XCTAssertEqual(back, share)
+    }
+}

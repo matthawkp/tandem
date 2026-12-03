@@ -89,6 +89,9 @@ enum Wire {
         case lineup = 23
         /// From an extending Mac: a `Show`, asking the display Mac to show another Mac, or itself.
         case show = 24
+        /// From the display Mac, to a Mac that said it takes them (`Capabilities.backups`): a
+        /// `BackupShare` as JSON, the folder it shares for Time Machine. Older versions ignore it.
+        case backup = 25
     }
 
     /// Bumped whenever the two apps stop understanding each other.
@@ -122,6 +125,9 @@ enum Wire {
         /// receiver turns such rects down, and Wire.Encoding has no case for them.
         static let hevc = Capabilities(rawValue: 128)
         static let h264 = Capabilities(rawValue: 256)
+        /// From the extending Mac: sets up Time Machine when the display Mac shares a backup
+        /// folder (a `backup` message).
+        static let backups = Capabilities(rawValue: 512)
     }
 
     /// Peeking from the extending Mac's own keyboard and trackpad.
@@ -182,7 +188,11 @@ enum Wire {
     /// nothing else can be on. macOS calls it bridge0 (in theory a low-numbered bridge); Internet
     /// Sharing and virtual machines make bridges from bridge100 up, which could reach other machines.
     static func isThunderbolt(_ interface: NWInterface) -> Bool {
-        guard interface.name.hasPrefix("bridge"), let number = Int(interface.name.dropFirst("bridge".count)) else { return false }
+        isThunderbolt(interfaceNamed: interface.name)
+    }
+
+    static func isThunderbolt(interfaceNamed name: String) -> Bool {
+        guard name.hasPrefix("bridge"), let number = Int(name.dropFirst("bridge".count)) else { return false }
         return number < 100
     }
 

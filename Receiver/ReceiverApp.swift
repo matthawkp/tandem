@@ -129,6 +129,10 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     }()
     /// The other Mac takes files pulled through the bubble.
     private var senderTakesFiles: Bool { active?.takesFiles ?? false }
+    /// A folder shared for the other Macs' Time Machine backups.
+    private let backups = BackupServer()
+    /// The Mac whose Tandem menu a setting is being chosen from, while it's chosen.
+    private var choosingSource: Source?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -254,6 +258,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         startListening()
         if options.windowedSize == nil { camera.start(name: name) }
         MonitorMode.refresh { [weak self] in self?.sendSettings() }
+        backups.refresh { [weak self] in self?.sendSettings() }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             // Once it has settled: a change comes as several notices, and so does waking.
@@ -353,6 +358,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     /// This Mac's settings, shown from the waiting screen here and in the other Mac's Tandem menu.
     private func settingsMenu() -> NSMenu {
         let menu = NSMenu()
+        // Some items are greyed out here, as they are in the other Mac's menu.
+        menu.autoenablesItems = false
         menu.addItem(sectionHeader("Use This \(Machine.kind) as a Monitor"))
         menu.addItem(toggle("Open at Login", LoginItem.isEnabled, #selector(toggleLoginItem)))
         menu.addItem(toggle("Start Up After Power Failure", MonitorMode.restartsAfterPowerFailure, #selector(toggleAutoRestart)))
@@ -373,6 +380,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             sleepItem.toolTip = "Until then this \(Machine.kind) stays awake, ready for your \(peerKind). Asleep, it can't be reached over the cable, so wake it with its power button."
             menu.addItem(sleepItem)
         }
+        if options.windowedSize == nil { addBackupItems(to: menu) }
         menu.addItem(.separator())
         // Opens a window here, so it's only useful at this Mac.
         let permissions = item("Permissions…", #selector(showPermissions))
@@ -411,6 +419,96 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         let item = item(title, action)
         item.state = on ? .on : .off
         return item
+    }
+
+    /// Time Machine on the other Mac, backing up here over the cable.
+    private func addBackupItems(to menu: NSMenu) {
+        let choices = backups.limitChoices
+        guard !choices.isEmpty || backups.isSharing else { return }
+        menu.addItem(.separator())
+        menu.addItem(sectionHeader("Time Machine"))
+        let share = toggle("Back Up Your \(peerKind) Here", backups.isSharing, #selector(toggleBackups))
+        share.isEnabled = !backups.busy
+        share.toolTip = "Shares a folder on this \(Machine.kind) for Time Machine on your \(peerKind), over the Thunderbolt cable only. "
+            + "macOS asks for this \(Machine.kind)'s administrator password, on its screen."
+        menu.addItem(share)
+
+        let limit = NSMenuItem(title: "Backup Size Limit", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        for gb in choices {
+            let choice = toggle(Self.describe(gigabytes: gb), backups.limit == gb, #selector(chooseBackupLimit(_:)))
+            choice.tag = gb
+            choice.isEnabled = !backups.busy
+            sub.addItem(choice)
+        }
+        limit.submenu = sub
+        let free = (try? URL(fileURLWithPath: "/Users/Shared").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+        limit.toolTip = "Time Machine keeps its backups under this, removing the oldest when it needs room."
+            + (free.map { " \(BackupShare.describe(bytes: $0)) is free on this \(Machine.kind) now." } ?? "")
+        menu.addItem(limit)
+
+        let setUp = item("Set Up Time Machine on Your \(peerKind)…", #selector(setUpTimeMachine))
+        let canSetUp = sources.contains { $0.takesBackups }
+        setUp.isEnabled = backups.isSharing && !backups.busy && canSetUp
+        setUp.toolTip = canSetUp || sources.isEmpty
+            ? "Opens Time Machine settings on your \(peerKind), ready to choose this \(Machine.kind)'s folder."
+            : "Update Tandem on your \(peerKind) first."
+        menu.addItem(setUp)
+    }
+
+    /// "850 GB", "1.5 TB".
+    private static func describe(gigabytes: Int) -> String {
+        gigabytes < 1000 ? "\(gigabytes) GB" : String(format: "%g TB", Double(gigabytes) / 1000)
+    }
+
+    @objc private func toggleBackups() {
+        if backups.isSharing {
+            backups.turnOff { [weak self] in self?.sendSettings() }
+            return sendSettings()
+        }
+        let asker = choosingSource ?? active
+        // So this Mac's keyboard types into the password dialog.
+        input.release(quietly: true)
+        hud.show("Type this \(Machine.kind)'s password to share a backup folder", "macOS asks for it on this screen.")
+        backups.turnOn { [weak self, weak asker] shared in
+            guard let self else { return }
+            self.sendSettings()
+            guard shared else {
+                return self.hud.show("The backup folder isn't shared", "Try again from the Tandem menu.")
+            }
+            if let asker, asker.takesBackups, self.sources.contains(where: { $0 === asker }) {
+                self.sendBackupShare(to: asker)
+                self.hud.show("Backups are ready", "Choose “\(BackupScripts.shareName)” in Time Machine settings on your \(asker.kind).")
+            } else {
+                self.hud.show("Backups are ready", "Set up Time Machine from the Tandem menu on your \(self.peerKind).")
+            }
+        }
+        sendSettings()
+    }
+
+    @objc private func chooseBackupLimit(_ item: NSMenuItem) {
+        if backups.isSharing {
+            input.release(quietly: true)
+            hud.show("Type this \(Machine.kind)'s password to change the limit", "macOS asks for it on this screen.")
+        }
+        backups.setLimit(item.tag) { [weak self] in self?.sendSettings() }
+        sendSettings()
+    }
+
+    @objc private func setUpTimeMachine() {
+        guard let target = choosingSource ?? active, target.takesBackups else { return }
+        sendBackupShare(to: target)
+        if choosingSource == nil { hud.show("Carry on on your \(target.kind)", "Time Machine settings are open there.") }
+    }
+
+    private func sendBackupShare(to source: Source) {
+        guard let share = backups.share(), let data = try? JSONEncoder().encode(share) else {
+            return log("backups: nothing to send")
+        }
+        log("backups: sending the share to \(source.name)")
+        source.channel.send(.backup, data)
     }
 
     @objc private func chooseDisconnectedSleep(_ item: NSMenuItem) {
@@ -479,13 +577,15 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     }
 
     /// A setting chosen from the other Mac's menu: chosen here, then the new state sent back.
-    private func chooseSetting(_ choice: RemoteMenu.Choice) {
+    private func chooseSetting(_ choice: RemoteMenu.Choice, from source: Source) {
         guard let (menu, index) = RemoteMenu.item(for: choice, in: settingsMenu()) else {
             log("settings: \(choice.title) has gone from the menu")
             return sendSettings()
         }
-        log("settings: \(choice.title), chosen from the \(peerKind)")
+        log("settings: \(choice.title), chosen from \(source.name)")
+        choosingSource = source
         menu.performActionForItem(at: index)
+        choosingSource = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.sendSettings() }
     }
 
@@ -595,6 +695,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         }
         sources.append(source)
         updateDisconnectedSleep()
+        // In case the cable's address has only now appeared.
+        backups.hostName.update()
         log("sender connected from \(connection.endpoint)")
         if active == nil {
             cursorOverlay.reset()
@@ -657,6 +759,9 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 source.takesFiles = features.contains(.files)
                 source.canSwap = features.contains(.swap)
+                source.takesBackups = features.contains(.backups)
+                // Whether it can set up Time Machine changes the menu.
+                if self.backups.isSharing { self.sendSettings(to: source) }
             }
         case .settings:
             DispatchQueue.main.async {
@@ -666,7 +771,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             }
         case .settingsChoice:
             guard let choice = try? JSONDecoder().decode(RemoteMenu.Choice.self, from: body) else { return }
-            DispatchQueue.main.async { self.chooseSetting(choice) }
+            DispatchQueue.main.async { self.chooseSetting(choice, from: source) }
         case .peek:
             guard let command = body.first.flatMap(Wire.Peek.init) else { return }
             ifShown { self.peek.macAsked(command) }
@@ -715,7 +820,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 log("\(source.name) asked to show \(request == .number ? "Mac \(number)" : "\(request)")")
                 _ = self.switchKey(request, number)
             }
-        case .hello, .ack, .ping, .probeAck, .cameraFrame, .file, .lineup:
+        case .hello, .ack, .ping, .probeAck, .cameraFrame, .file, .lineup, .backup:
             break
         }
     }

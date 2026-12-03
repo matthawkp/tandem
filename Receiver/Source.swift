@@ -15,6 +15,8 @@ final class Source {
     var number = 0
     var canSwap = false
     var takesFiles = false
+    /// Sets up Time Machine when this Mac shares a backup folder.
+    var takesBackups = false
     var inputState: Wire.InputState = .off
     var display: DisplayState?
     var cursorShape: CursorShape?

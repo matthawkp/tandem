@@ -371,6 +371,13 @@ final class SenderController: @unchecked Sendable {
                     case .open, .close, .stepThrough, .comeBack: break
                     }
                 }
+            case .backup:
+                guard let share = try? JSONDecoder().decode(BackupShare.self, from: body) else { return }
+                DispatchQueue.main.async {
+                    guard self.channel === channel else { return }
+                    log("\(self.peerKind) shares \(share.share) on \(share.host) for Time Machine")
+                    self.onBackupShare?(share)
+                }
             case .lineup:
                 guard let lineup = try? JSONDecoder().decode(Lineup.self, from: body) else { return }
                 DispatchQueue.main.async {
@@ -414,6 +421,9 @@ final class SenderController: @unchecked Sendable {
         }
         return options.allowWiFi ? browseResults.first.map { ($0, nil) } : nil
     }
+
+    /// The other Mac shares a folder for Time Machine, and this Mac's Tandem menu asked to use it.
+    var onBackupShare: ((BackupShare) -> Void)?
 
     /// The other Mac's settings, to show in this Mac's Tandem menu.
     private(set) var receiverSettings: RemoteMenu?
@@ -492,7 +502,7 @@ final class SenderController: @unchecked Sendable {
         channel.send(.about, Peer.this.encoded())
         // This Mac can always be a display, which only needs macOS 11.
         var features = Data()
-        features.appendLE(Wire.Capabilities([.files, .swap]).rawValue)
+        features.appendLE(Wire.Capabilities([.files, .swap, .backups]).rawValue)
         channel.send(.features, features)
         remotePeek.available = hello.capabilities.contains(.peek) && isShown
         if !hello.capabilities.contains(.brightness) {

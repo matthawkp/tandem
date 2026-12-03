@@ -12,6 +12,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let camera = CameraExtension()
     private let switcher = CameraSwitcher()
     private lazy var cameraPreview = CameraPreview(switcher: switcher)
+    private let timeMachine = TimeMachineSetup()
 
     // While the menu is open it's updated in place rather than rebuilt, so the slider keeps working.
     private var menuIsOpen = false
@@ -28,6 +29,10 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         statusItem.menu = menu
         controller.onChange = { [weak self] in self?.refresh() }
+        controller.onBackupShare = { [weak self] share in
+            guard let self else { return }
+            self.timeMachine.offer(share, from: self.controller.peerKind)
+        }
         controller.updateInputTuning()
         controller.start()
         refresh()
