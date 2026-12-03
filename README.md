@@ -49,6 +49,12 @@ Described for the common case, a MacBook extending onto an iMac.
   drops off the Thunderbolt link and couldn't be woken over it. Both Macs can open Tandem at login,
   and the iMac can start up after a power cut.
 - **Swap roles** from either Mac's menu, and the iMac's settings appear in the MacBook's menu.
+- **Time Machine to the iMac, over the cable.** Optionally, the iMac shares a folder for the
+  MacBook's Time Machine backups, with a size limit, reached by a name only the Thunderbolt link
+  answers to, so backups never go over Wi-Fi. Turning it on asks for the iMac's administrator
+  password once: it makes a sharing-only account for the backups and turns on File Sharing. On the
+  MacBook, Tandem connects to the folder and opens Time Machine settings to choose it (macOS lets
+  only apps with Full Disk Access choose it for you), where backups can also be encrypted.
 - **Two Macs, one iMac.** Connect a Mac to each of the iMac's Thunderbolt ports and switch
   between them like the inputs of a monitor: ⌃⌥1 and ⌃⌥2, or ⌃⌥← and ⌃⌥→, on any of the
   keyboards, or from the Tandem menu. The Mac not shown keeps its display, so its windows stay
