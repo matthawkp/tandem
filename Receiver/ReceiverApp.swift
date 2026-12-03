@@ -444,10 +444,17 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         guard !choices.isEmpty || backups.isSharing else { return }
         menu.addItem(.separator())
         menu.addItem(sectionHeader("Time Machine"))
-        let share = toggle("Back Up Your \(peerKind) Here", backups.isSharing, #selector(toggleBackups))
-        share.isEnabled = !backups.busy
-        share.toolTip = "Shares a folder on this \(Machine.kind) for Time Machine on your \(peerKind), over the Thunderbolt cable only. "
-            + "macOS asks for this \(Machine.kind)'s administrator password, on its screen."
+        // Choosing it again while it's on sets up Time Machine again, rather than turning it off:
+        // it reads as something to do, and was chosen again for that. Stopping is its own item.
+        let canSetUp = sources.contains { $0.takesBackups }
+        let share = toggle("Back Up Your \(peerKind) Here", backups.isSharing, #selector(backUpHere))
+        share.isEnabled = !backups.busy && !(backups.isSharing && !canSetUp && !sources.isEmpty)
+        share.toolTip = backups.isSharing
+            ? (canSetUp || sources.isEmpty
+                ? "Opens Time Machine settings on your \(peerKind), ready to choose this \(Machine.kind)'s backup folder."
+                : "Update Tandem on your \(peerKind) first.")
+            : "Shares a folder on this \(Machine.kind) for Time Machine on your \(peerKind), over the Thunderbolt cable only. "
+                + "macOS asks for this \(Machine.kind)'s administrator password, on its screen."
         menu.addItem(share)
 
         let limit = NSMenuItem(title: "Backup Size Limit", action: nil, keyEquivalent: "")
@@ -466,13 +473,13 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             + (free.map { " \(BackupShare.describe(bytes: $0)) is free on this \(Machine.kind) now." } ?? "")
         menu.addItem(limit)
 
-        let setUp = item("Set Up Time Machine on Your \(peerKind)…", #selector(setUpTimeMachine))
-        let canSetUp = sources.contains { $0.takesBackups }
-        setUp.isEnabled = backups.isSharing && !backups.busy && canSetUp
-        setUp.toolTip = canSetUp || sources.isEmpty
-            ? "Opens Time Machine settings on your \(peerKind), ready to choose this \(Machine.kind)'s folder."
-            : "Update Tandem on your \(peerKind) first."
-        menu.addItem(setUp)
+        if backups.isSharing {
+            let stop = item("Stop Sharing the Backup Folder…", #selector(stopSharingBackups))
+            stop.isEnabled = !backups.busy
+            stop.toolTip = "Time Machine on your \(peerKind) can't back up here until it's shared again. "
+                + "The backups so far stay in \(BackupScripts.folder). macOS asks for this \(Machine.kind)'s administrator password."
+            menu.addItem(stop)
+        }
     }
 
     /// "850 GB", "1.5 TB".
@@ -480,11 +487,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         gigabytes < 1000 ? "\(gigabytes) GB" : String(format: "%g TB", Double(gigabytes) / 1000)
     }
 
-    @objc private func toggleBackups() {
-        if backups.isSharing {
-            backups.turnOff { [weak self] in self?.sendSettings() }
-            return sendSettings()
-        }
+    @objc private func backUpHere() {
+        if backups.isSharing { return setUpTimeMachine() }
         let asker = choosingSource ?? active
         // So this Mac's keyboard types into the password dialog.
         input.release(quietly: true)
@@ -497,7 +501,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 self.getOutOfTheWay()
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension")!)
                 return self.hud.show("Turn on File Sharing here, then come back to Tandem",
-                                     "Then choose Set Up Time Machine on Your \(self.peerKind) from the Tandem menu.")
+                                     "Then choose Back Up Your \(self.peerKind) Here again.")
             }
             guard shared else {
                 return self.hud.show("The backup folder isn't shared", "Try again from the Tandem menu.")
@@ -506,9 +510,16 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 self.sendBackupShare(to: asker)
                 self.hud.show("Backups are ready", "Choose “\(BackupScripts.shareName)” in Time Machine settings on your \(asker.kind).")
             } else {
-                self.hud.show("Backups are ready", "Set up Time Machine from the Tandem menu on your \(self.peerKind).")
+                self.hud.show("Backups are ready", "Choose Back Up Your \(self.peerKind) Here again from its Tandem menu to set up Time Machine.")
             }
         }
+        sendSettings()
+    }
+
+    @objc private func stopSharingBackups() {
+        input.release(quietly: true)
+        hud.show("Type this \(Machine.kind)'s password to stop sharing the backup folder", "macOS asks for it on this screen.")
+        backups.turnOff { [weak self] in self?.sendSettings() }
         sendSettings()
     }
 
