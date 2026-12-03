@@ -33,7 +33,7 @@ final class SettingsCorner {
         disc.layer?.borderColor = NSColor(white: 1, alpha: 0.25).cgColor
         disc.layer?.borderWidth = 1
 
-        button = NSButton(frame: frame)
+        button = FirstClickButton(frame: frame)
         button.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Tandem Settings")?
             .withSymbolConfiguration(.init(pointSize: 22, weight: .regular))
         button.isBordered = false
@@ -58,9 +58,23 @@ final class SettingsCorner {
         panel.orderFrontRegardless()
     }
 
+    /// Whether a point, in CoreGraphics' coordinates (from the top left of the main screen), is on
+    /// the button while it shows.
+    func contains(_ point: CGPoint) -> Bool {
+        guard panel.isVisible, let main = NSScreen.screens.first else { return false }
+        let frame = panel.frame
+        return CGRect(x: frame.minX, y: main.frame.maxY - frame.maxY, width: frame.width, height: frame.height).contains(point)
+    }
+
     func hide() {
         guard !holding else { return }
         panel.orderOut(nil)
+    }
+
+    /// The panel is never the key window, so the button takes the first click rather than
+    /// leaving it to make the window key.
+    private final class FirstClickButton: NSButton {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 
     private final class Target: NSObject {

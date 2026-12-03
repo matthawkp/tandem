@@ -28,6 +28,9 @@ final class InputCapture {
     var onPeekHold: () -> Void = {}
     /// Offered each click on the picture first; true if it was taken (by an open bubble).
     var takesClick: (CGEvent) -> Bool = { _ in false }
+    /// Clicks on Tandem's own controls above the picture (the settings corner), left alone
+    /// before anything else: neither taken by the bubble nor starting control of the other Mac.
+    var passesClick: (CGEvent) -> Bool = { _ in false }
     /// The Mac being controlled, for the messages.
     var peerKind = "Mac"
     /// ⌃⌥ with a number or an arrow: show another Mac. True if it was used (there's more than
@@ -155,7 +158,10 @@ final class InputCapture {
             hold?.cancel()
         }
 
-        if EventTap.buttons.contains(type), takesClick(event) { return true }
+        if EventTap.buttons.contains(type) {
+            if passesClick(event) { return false }
+            if takesClick(event) { return true }
+        }
 
         guard engaged else {
             if type == .mouseMoved && available { onLocalMouse() }

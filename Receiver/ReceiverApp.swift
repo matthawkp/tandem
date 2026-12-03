@@ -218,6 +218,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             self.settingsCorner.holding = false
             self.settingsCorner.hide()
         }
+        input.passesClick = { [weak self] event in self?.settingsCorner.contains(event.location) ?? false }
         input.onPeekHold = { [weak self] in self?.peek.heldHere() }
         input.takesClick = { [weak self] event in self?.peek.takesClick(event) ?? false }
         input.onLocalMouse = { [weak self] in self?.peek.macPointerMovedLast = false }
