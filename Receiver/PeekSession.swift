@@ -144,6 +144,17 @@ final class PeekSession {
     /// A click on the picture, which the window gets when clicks don't go through the bubble.
     /// True if the bubble took it.
     func takesClick(_ event: CGEvent) -> Bool {
+        switch phase {
+        case .closed:
+            return false
+        case .spreading, .away:
+            // On the way to this Mac's desktop, or there. The picture takes clicks again as it opens
+            // out, and a click landing on it then (a third after the double-click, say) would
+            // otherwise start controlling the other Mac, leaving this Mac's own mouse captured.
+            return true
+        case .open:
+            break
+        }
         guard case .open(let origin, let through) = phase else { return false }
         // Only looking: a double-click steps through. Otherwise this is a click beside a parked
         // bubble, which shouldn't start controlling the other Mac.
