@@ -133,6 +133,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private let backups = BackupServer()
     /// The Mac whose Tandem menu a setting is being chosen from, while it's chosen.
     private var choosingSource: Source?
+    /// This Mac's settings, reachable while peeking.
+    private let settingsCorner = SettingsCorner()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -202,6 +204,19 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         peek.restoreFullScreen = { [weak self] in
             guard let self, self.options.windowedSize == nil else { return }
             NSApp.presentationOptions = [.hideDock, .hideMenuBar]
+        }
+        peek.onSettingsCorner = { [weak self] shows in
+            guard let self else { return }
+            shows ? self.settingsCorner.show(on: self.window.screen) : self.settingsCorner.hide()
+        }
+        settingsCorner.onClick = { [weak self] button in
+            guard let self else { return }
+            // Kept up while the menu hangs from it.
+            self.settingsCorner.holding = true
+            self.peek.closeForSettings()
+            self.showSettings(from: button)
+            self.settingsCorner.holding = false
+            self.settingsCorner.hide()
         }
         input.onPeekHold = { [weak self] in self?.peek.heldHere() }
         input.takesClick = { [weak self] event in self?.peek.takesClick(event) ?? false }

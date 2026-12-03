@@ -29,6 +29,13 @@ final class PeekSession {
         /// Stepped through: this Mac's desktop, with the picture hidden.
         case away(macDrives: Bool, resumes: Bool)
 
+        /// Open from this Mac's own keyboard, with clicks going through: this Mac's mouse can reach
+        /// a settings button in the corner.
+        var showsSettings: Bool {
+            if case .open(.here, true) = self { return true }
+            return false
+        }
+
         /// The other Mac's keyboard and trackpad work this Mac.
         var macDrives: Bool {
             switch self {
@@ -46,6 +53,8 @@ final class PeekSession {
     var setCursorHidden: (Bool) -> Void = { _ in }
     /// Full screen again after this Mac's desktop.
     var restoreFullScreen: () -> Void = {}
+    /// The settings button in the corner should show (true) or go.
+    var onSettingsCorner: (Bool) -> Void = { _ in }
     /// Whether the other Mac's pointer moved more recently than this Mac's own, so a peek from
     /// this keyboard opens around the pointer in use.
     var macPointerMovedLast = false
@@ -59,7 +68,10 @@ final class PeekSession {
     private let playerQueue: DispatchQueue
 
     private var phase = Phase.closed {
-        didSet { if phase.macDrives != oldValue.macDrives { setMacDrives(phase.macDrives) } }
+        didSet {
+            if phase.macDrives != oldValue.macDrives { setMacDrives(phase.macDrives) }
+            if phase.showsSettings != oldValue.showsSettings { onSettingsCorner(phase.showsSettings) }
+        }
     }
     /// Something was dragged out of the bubble: it stays where it is, rather than chasing the
     /// pointer back, until the pointer goes back into it for something else.
@@ -170,6 +182,14 @@ final class PeekSession {
         self.timer = timer
         portal.open(at: start)
         return true
+    }
+
+    /// The settings button in the corner was clicked: the bubble closes, and this Mac's keyboard
+    /// and mouse stay its own, for the settings menu, until the picture is clicked again.
+    func closeForSettings() {
+        guard phase.showsSettings else { return }
+        log("peek: closed for this Mac's settings")
+        close(tellingMac: false, resumes: false)
     }
 
     /// `resumes`: control lent from the other Mac carries on, unless the picture has stopped.
