@@ -104,7 +104,7 @@ private func eventTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ e
 
 extension CGEvent {
     /// Played by Tandem from the other Mac's keyboard and mouse, rather than this Mac's own.
-    var isFromOtherMac: Bool { getIntegerValueField(.eventSourceUserData) == InputPlayer.marker }
+    var isFromOtherMac: Bool { getIntegerValueField(.eventSourceUserData) & 0xffff_ffff == InputPlayer.marker }
 
     /// Control, Option, Shift and Command, the keys Tandem's shortcuts use.
     var modifierKeys: CGEventFlags { flags.intersection(.shortcutKeys) }

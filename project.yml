@@ -77,7 +77,11 @@ targets:
       - Sender/BC7Encoder.swift
       - Sender/TileDiffer.swift
       - Sender/VirtualScreen.swift
+      - Sender/PointerPipeline.swift
       - Receiver/Renderer.swift
+      - Receiver/PeekGlass.swift
+      - Receiver/Portal.swift
+      - Shared/FloatingAlert.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Tests

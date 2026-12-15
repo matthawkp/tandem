@@ -604,6 +604,8 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ])
     }
 
+    private let rolePrompt = FloatingAlert()
+
     @objc private func switchRole() {
         let alert = NSAlert()
         let swap = controller.peerCanSwap
@@ -617,13 +619,18 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.addButton(withTitle: "Use as Display")
         }
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // The other Mac may have gone while the alert was up.
-        if swap && controller.peerCanSwap {
-            controller.requestSwap { Role.switchTo(.display) }
-        } else {
-            Role.switchTo(.display)
+        // The connection or the number of connected Macs can change while the panel is open.
+        let connection = controller.connectionID
+        rolePrompt.show(alert) { [weak self] button in
+            guard button == 0, let self else { return }
+            guard self.controller.connectionID == connection, self.controller.peerCanSwap == swap else {
+                return self.switchRole()
+            }
+            if swap {
+                self.controller.requestSwap { Role.switchTo(.display) }
+            } else {
+                Role.switchTo(.display)
+            }
         }
     }
 

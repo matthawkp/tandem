@@ -60,6 +60,7 @@ final class SenderController: @unchecked Sendable {
     private var browser: NWBrowser?
     private var browseResults: [NWBrowser.Result] = []
     private var channel: MessageChannel?
+    var connectionID: ObjectIdentifier? { channel.map(ObjectIdentifier.init) }
     private(set) var screen: VirtualScreen? {
         didSet { fileReceiver.setDisplay(screen?.displayID) }
     }
@@ -93,7 +94,10 @@ final class SenderController: @unchecked Sendable {
     private var sentDisplay: DisplayState?
     private var colorMatrix: [Float]?
     private var displayTicks = 0
-    /// On netQueue.
+    /// One ordered lane for all input, so clicks and releases cannot overtake movement.
+    private let inputQueue = DispatchQueue(label: "Tandem.input", qos: .userInteractive)
+    private let pointerMonitor = PointerMonitor()
+    private let pointer = PointerPipeline(immediate: !UserDefaults.standard.bool(forKey: "DisableImmediateCursor"))
     private let inputPlayer = InputPlayer()
     private let remotePeek = RemotePeek()
     private let fileReceiver = FileReceiver()
@@ -155,6 +159,16 @@ final class SenderController: @unchecked Sendable {
         }
         workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.macDidWake(system: false)
+        }
+        inputPlayer.pipeline = pointer
+        pointer.onFirstDelivery = { log("pointer: first tagged movement confirmed by macOS") }
+        pointerMonitor.delivered = { [inputQueue, pointer] tag in
+            let now = DispatchTime.now().uptimeNanoseconds
+            inputQueue.async { pointer.observed(tag: tag, now: now) }
+        }
+        pointerMonitor.changed = { [inputQueue, pointer] enabled in
+            inputQueue.async { pointer.setMonitoring(enabled) }
+            log("pointer delivery monitor: \(enabled ? "on" : "off")")
         }
         inputPlayer.onKeyTyped = { [weak self] in self?.cursorTracker?.keyTyped() }
         inputPlayer.onBrightnessKey = { [weak self] direction, fine in
@@ -325,8 +339,11 @@ final class SenderController: @unchecked Sendable {
             case .probeAck:
                 self.probeAcked(on: channel)
             case .input:
-                guard let input = InputEvent(body), InputPlayer.state == .ready else { return }
-                self.inputPlayer.play(input)
+                guard let input = InputEvent(body) else { return }
+                self.inputQueue.async {
+                    guard input.type == InputEvent.releaseAll || InputPlayer.state == .ready else { return }
+                    self.inputPlayer.play(input)
+                }
             case .power:
                 let power = body.first.flatMap(Wire.Power.init)
                 DispatchQueue.main.async {
@@ -370,6 +387,7 @@ final class SenderController: @unchecked Sendable {
                     case .closed: self.remotePeek.otherMacClosed()
                     case .open, .close, .stepThrough, .comeBack: break
                     }
+                    self.inputQueue.async { self.pointer.reset() }
                 }
             case .backup:
                 guard let share = try? JSONDecoder().decode(BackupShare.self, from: body) else { return }
@@ -591,15 +609,11 @@ final class SenderController: @unchecked Sendable {
         switchKeys.enabled = false
         remotePeek.available = false
         receiverSettings = nil
-        cursorTracker?.stop()
-        cursorTracker = nil
+        stopCursor()
         channel = nil
         hello = nil
         heardHello = false
-        netQueue.async {
-            self.probe = nil
-            self.inputPlayer.releaseAll()
-        }
+        netQueue.async { self.probe = nil }
         sentInputState = nil
         receiverName = nil
         linkName = nil
@@ -721,6 +735,8 @@ final class SenderController: @unchecked Sendable {
     func syncInputState() {
         let state = InputPlayer.state
         guard let channel, hello != nil, state != sentInputState else { return }
+        pointerMonitor.setEnabled(state == .ready && isShown && cursorTracker != nil)
+        if state != .ready { inputQueue.async { self.inputPlayer.releaseAll() } }
         sentInputState = state
         log("other Mac's keyboard and mouse: \(state)")
         channel.send(.inputState, Data([state.rawValue]))
@@ -730,7 +746,7 @@ final class SenderController: @unchecked Sendable {
     func updateInputTuning() {
         let tuning = InputPlayer.Tuning(pointerSpeed: prefs.pointerSpeed, scrollSpeed: prefs.scrollSpeed,
                                         reversesScrolling: prefs.reversesScrolling)
-        netQueue.async { self.inputPlayer.tuning = tuning }
+        inputQueue.async { self.inputPlayer.tuning = tuning }
     }
 
     func setUsesReceiverInput(_ uses: Bool) {
@@ -834,8 +850,7 @@ final class SenderController: @unchecked Sendable {
         setSending(false)
         isStreaming = false
         remotePeek.available = false
-        cursorTracker?.stop()
-        cursorTracker = nil
+        stopCursor()
         let capture = self.capture
         Task { await capture.stop() }
         setStatus("Showing \(other)")
@@ -868,18 +883,35 @@ final class SenderController: @unchecked Sendable {
 
     // MARK: Pointer
 
-    /// Receivers that draw the pointer themselves get it as messages, and a picture without it.
-    private func startCursor(_ hello: Hello, on channel: MessageChannel) {
+    private func stopCursor() {
         cursorTracker?.stop()
         cursorTracker = nil
+        pointerMonitor.stop()
+        inputQueue.async {
+            self.inputPlayer.releaseAll()
+            self.pointer.connect(nil)
+        }
+    }
+
+    /// Receivers that draw the pointer themselves get it as messages, and a picture without it.
+    private func startCursor(_ hello: Hello, on channel: MessageChannel) {
+        stopCursor()
         receiverDrawsCursor = hello.capabilities.contains(.cursor) && !options.synthetic
         guard receiverDrawsCursor, let screen else { return }
+        pointerMonitor.setEnabled(InputPlayer.state == .ready)
         let tracker = CursorTracker(displayID: screen.displayID, pixelWidth: hello.width)
         tracker.onShape = { [weak channel] shape in channel?.send(.cursorShape, shape.encoded()) }
-        tracker.onPosition = { [weak channel] position in channel?.send(.cursor, position.encoded()) }
+        let output = CursorOutput { [weak channel, inputQueue] position, done in
+            channel?.send(.cursor, position.encoded()) { inputQueue.async { done() } }
+        }
+        inputQueue.async { self.pointer.connect(output) }
+        tracker.onSample = { [inputQueue, pointer] point, time, bounds, scale, shows in
+            inputQueue.async { pointer.sample(point, at: time, bounds: bounds, scale: scale, shows: shows) }
+        }
         tracker.start()
         cursorTracker = tracker
-        log("pointer drawn by the receiver")
+        let mode = UserDefaults.standard.bool(forKey: "DisableImmediateCursor") ? "polled" : "immediate"
+        log("pointer drawn by the receiver (\(mode))")
     }
 
     // MARK: Capture
@@ -935,6 +967,7 @@ final class SenderController: @unchecked Sendable {
     /// Called when any display changes, e.g. picking a new resolution.
     fileprivate func displaysChanged(_ id: CGDirectDisplayID, _ flags: CGDisplayChangeSummaryFlags) {
         guard let screen, id == screen.displayID, !flags.contains(.beginConfigurationFlag) else { return }
+        inputQueue.async { self.pointer.reconfigure() }
         restartWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             log("virtual display reconfigured, restarting capture")

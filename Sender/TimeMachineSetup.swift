@@ -13,8 +13,7 @@ import NetFS
 @available(macOS 14, *)
 final class TimeMachineSetup: NSObject {
     private var working = false
-    private var shown: NSAlert?
-    private var answer: ((Int) -> Void)?
+    private let panel = FloatingAlert()
 
     func offer(_ share: BackupShare, from peer: String) {
         guard !working else { return }
@@ -37,7 +36,7 @@ final class TimeMachineSetup: NSObject {
             alert.informativeText = "It backs up over the Thunderbolt cable while the two are connected, up to \(limit)."
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Open Time Machine Settings")
-            return show(alert) { button in if button == 1 { Self.openSettings() } }
+            return panel.show(alert) { button in if button == 1 { Self.openSettings() } }
         }
         alert.messageText = "Choose “\(share.share)” in Time Machine"
         var text = "Your \(peer) is sharing a folder for backups, up to \(limit), over the Thunderbolt cable.\n\n"
@@ -50,7 +49,7 @@ final class TimeMachineSetup: NSObject {
         alert.accessoryView = Self.credentials(share)
         alert.addButton(withTitle: "Open Time Machine Settings")
         alert.addButton(withTitle: "Cancel")
-        show(alert) { button in
+        panel.show(alert) { button in
             guard button == 0 else { return }
             let board = NSPasteboard.general
             board.clearContents()
@@ -59,32 +58,6 @@ final class TimeMachineSetup: NSObject {
             board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             Self.openSettings()
         }
-    }
-
-    /// Shows the alert's window as an ordinary floating panel; `then` gets the button pressed,
-    /// counting from 0. Return and Esc work as in any alert.
-    private func show(_ alert: NSAlert, then: @escaping (Int) -> Void) {
-        shown?.window.orderOut(nil)
-        alert.layout()
-        for (index, button) in alert.buttons.enumerated() {
-            button.tag = index
-            button.target = self
-            button.action = #selector(pressed(_:))
-        }
-        shown = alert
-        answer = then
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.level = .floating
-        alert.window.center()
-        alert.window.makeKeyAndOrderFront(nil)
-    }
-
-    @objc private func pressed(_ button: NSButton) {
-        let answer = self.answer
-        shown?.window.orderOut(nil)
-        shown = nil
-        self.answer = nil
-        answer?(button.tag)
     }
 
     /// The name and password, to read or select.

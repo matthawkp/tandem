@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 /// Replays the iMac's keyboard and mouse on this Mac. Posting events needs Accessibility
 /// permission, the same one the brightness keys use.
 ///
-/// Thread-safe in the sense that it's only used from the network queue. The display Mac uses it
+/// Thread-safe in the sense that it's used on one serial queue per player. The display Mac uses it
 /// too, to play the extending Mac's keyboard and trackpad after stepping through to its desktop.
 final class InputPlayer {
     /// Adjustments from the menu, on top of the iMac's own mouse settings.
@@ -27,7 +27,8 @@ final class InputPlayer {
 
     /// Marks the events played here, so Tandem's own taps can tell them from this Mac's real
     /// keyboard and mouse: otherwise Control-Option from the other Mac would also peek from this one.
-    static let marker: Int64 = 0x5461_6E64
+    static let marker = PointerPipeline.marker
+    var pipeline: PointerPipeline?
 
     private let source: CGEventSource? = {
         let source = CGEventSource(stateID: .combinedSessionState)
@@ -104,8 +105,12 @@ final class InputPlayer {
             event.flags = flags
             event.setDoubleValueField(.mouseEventDeltaX, value: dx)
             event.setDoubleValueField(.mouseEventDeltaY, value: dy)
+            if let pipeline {
+                let tag = pipeline.posted(to, now: DispatchTime.now().uptimeNanoseconds)
+                event.setIntegerValueField(.eventSourceUserData, value: tag)
+            }
             event.post(tap: .cghidEventTap)
-            postedPointer = (to, DispatchTime.now().uptimeNanoseconds)
+            if pipeline == nil { postedPointer = (to, DispatchTime.now().uptimeNanoseconds) }
 
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
             guard let button: UInt32 = input.integer(CGEventField.mouseEventButtonNumber.rawValue) else { return }
@@ -228,6 +233,7 @@ final class InputPlayer {
 
     /// Lets go of anything still held, so nothing sticks when the iMac lets go or disconnects.
     func releaseAll() {
+        defer { pipeline?.reset() }
         guard active else { return }
         active = false
         pointerMayBeHidden = true
@@ -254,6 +260,7 @@ final class InputPlayer {
     /// of moves or a quick click back to an older spot; reading again after a pause picks up this
     /// Mac's own trackpad or a warp elsewhere in the app.
     private var pointer: CGPoint {
+        if let point = pipeline?.position(now: DispatchTime.now().uptimeNanoseconds) { return point }
         if let posted = postedPointer, DispatchTime.now().uptimeNanoseconds - posted.time < 100_000_000 {
             return posted.point
         }

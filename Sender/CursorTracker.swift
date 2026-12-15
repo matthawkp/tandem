@@ -9,7 +9,7 @@ import AppKit
 /// changes are sent.
 @available(macOS 14, *)
 final class CursorTracker {
-    var onPosition: (CursorPosition) -> Void = { _ in }
+    var onSample: (CGPoint, UInt64, CGRect, CGFloat, Bool) -> Void = { _, _, _, _, _ in }
     var onShape: (CursorShape) -> Void = { _ in }
 
     private let displayID: CGDirectDisplayID
@@ -20,7 +20,6 @@ final class CursorTracker {
     /// timers right down. The pointer would then stop following the other Mac's mouse until
     /// this Mac's own trackpad woke Tandem up.
     private var activity: NSObjectProtocol?
-    private var lastPosition: CursorPosition?
     private var lastSeed: Int32?
     private var lastScale: CGFloat = 0
     private var sizeScale: CGFloat = 1
@@ -62,10 +61,10 @@ final class CursorTracker {
     /// Sends the image and position again, e.g. after the display's resolution changed.
     func resend() {
         lastSeed = nil
-        lastPosition = nil
     }
 
     private func tick() {
+        let sampledAt = DispatchTime.now().uptimeNanoseconds
         let bounds = CGDisplayBounds(displayID)
         guard bounds.width > 0, let location = CGEvent(source: nil)?.location else { return }
         // Receiver pixels per point: 2 at the default "looks like" size, less in scaled modes.
@@ -95,13 +94,7 @@ final class CursorTracker {
             }
         }
 
-        let position = CursorPosition(x: Int32(((location.x - bounds.minX) * pixelsPerPoint).rounded()),
-                                      y: Int32(((location.y - bounds.minY) * pixelsPerPoint).rounded()),
-                                      visible: visible)
-        // While hidden, where it is doesn't matter.
-        guard position != lastPosition, visible || lastPosition?.visible != false else { return }
-        lastPosition = position
-        onPosition(position)
+        onSample(location, sampledAt, bounds, pixelsPerPoint, shows)
     }
 
     /// The current pointer image, drawn at `scale` pixels per point.

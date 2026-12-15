@@ -214,11 +214,16 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             // Kept up while the menu hangs from it.
             self.settingsCorner.holding = true
             self.peek.closeForSettings()
+            self.setCursorHidden(false)
             self.showSettings(from: button)
+            self.setCursorHidden(self.streaming && self.options.windowedSize == nil && !self.rolePrompt.isShowing)
             self.settingsCorner.holding = false
             self.settingsCorner.hide()
         }
-        input.passesClick = { [weak self] event in self?.settingsCorner.contains(event.location) ?? false }
+        input.passesClick = { [weak self] event in
+            guard let self else { return false }
+            return self.settingsCorner.holding || self.settingsCorner.contains(event.location)
+        }
         input.onPeekHold = { [weak self] in self?.peek.heldHere() }
         input.takesClick = { [weak self] event in self?.peek.takesClick(event) ?? false }
         input.onLocalMouse = { [weak self] in self?.peek.macPointerMovedLast = false }
@@ -628,6 +633,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     /// Not with another Mac connected too, which would lose its display.
     private var canSwap: Bool { channel != nil && sources.count == 1 && senderCanSwap && Role.canExtend }
 
+    private let rolePrompt = FloatingAlert()
+
     @objc private func switchRole() {
         let alert = NSAlert()
         let swap = canSwap
@@ -641,11 +648,20 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Extend This Mac")
         }
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // The other Mac may have gone while the alert was up.
-        guard swap, canSwap, let channel else { return Role.switchTo(.extend) }
-        log("asking \(peerKind) to swap roles")
-        channel.sendSoon(.swap, Data([Wire.Swap.now.rawValue])) { Role.switchTo(.extend) }
+        // The connection or the number of connected Macs can change while the panel is open.
+        let connection = channel
+        input.available = false
+        setCursorHidden(false)
+        rolePrompt.show(alert) { [weak self] button in
+            guard let self else { return }
+            self.input.available = self.streaming
+            self.setCursorHidden(self.streaming && self.options.windowedSize == nil)
+            guard button == 0 else { return }
+            guard self.channel === connection, self.canSwap == swap else { return self.switchRole() }
+            guard swap, let channel = self.channel else { return Role.switchTo(.extend) }
+            log("asking \(self.peerKind) to swap roles")
+            channel.sendSoon(.swap, Data([Wire.Swap.now.rawValue])) { Role.switchTo(.extend) }
+        }
     }
 
     @objc private func showPermissions() {
@@ -1108,8 +1124,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         lastStatus = nil
         splash.setVisible(false)
         cursorOverlay.isActive = true
-        input.available = true
-        if options.windowedSize == nil { setCursorHidden(true) }
+        input.available = !rolePrompt.isShowing
+        if options.windowedSize == nil && !rolePrompt.isShowing { setCursorHidden(true) }
         guard sleepAssertion == 0 else { return }
         IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
