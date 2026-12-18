@@ -174,6 +174,10 @@ struct ClockOffset {
 /// Packets arrive on the network queue; the audio thread takes them from a ring, by RTP timestamp.
 final class AirPlayPlayer {
     let stream: AirPlayStream
+    /// What the speaker tells the sender its own output adds (RECORD's Audio-Latency), in frames:
+    /// the sender takes it off the time it gives in sync packets, so it's added back here. Without
+    /// it, sound runs a quarter of a second ahead of video.
+    static let addedLatency = 11025
     private let engine = AVAudioEngine()
     private var source: AVAudioSourceNode!
     private var lock = os_unfair_lock()
@@ -336,7 +340,8 @@ final class AirPlayPlayer {
         var start = next
         if let anchor, let offsetValue, time.mFlags.contains(.hostTimeValid) {
             let heard = HostClock.seconds(time.mHostTime) + outputLatency + offsetValue
-            let ideal = UInt32(truncatingIfNeeded: Int64(anchor.rtp) + Int64(((heard - anchor.time) * Double(stream.sampleRate)).rounded()))
+            let ideal = UInt32(truncatingIfNeeded: Int64(anchor.rtp) - Int64(Self.addedLatency)
+                + Int64(((heard - anchor.time) * Double(stream.sampleRate)).rounded()))
             if let current = start {
                 let ahead = Int32(bitPattern: current &- ideal)
                 // Far out (a skip, or the first sync): jump. Slightly out (clocks drifting): a frame at a time.

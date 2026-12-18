@@ -281,7 +281,7 @@ private final class AirPlayConnection {
         case "RECORD":
             guard let session else { return reply(request, RTSPResponse(454)) }
             session.record()
-            reply(request, RTSPResponse(200, [("Audio-Latency", "11025")]))
+            reply(request, RTSPResponse(200, [("Audio-Latency", "\(AirPlayPlayer.addedLatency)")]))
 
         case "FLUSH":
             session?.flush()
@@ -355,6 +355,8 @@ private final class AirPlaySession {
     private var expected: UInt16?
     private var requestNumber: UInt16 = 0
     private var packets = 0, resent = 0, requested = 0, undecodable = 0
+    /// Frames between the one to be heard now and the next sent, from sync packets; for the log.
+    private var senderLatency: UInt32 = 0
     private var ticks = 0
 
     enum Failure: Error { case decoder }
@@ -464,7 +466,12 @@ private final class AirPlaySession {
         switch data[data.startIndex + 1] & 0x7F {
         case 0x54 where data.count >= 20:
             // Sync: the frame to be heard now (4), the sender's time now (8), the next frame it sends (16).
-            player.sync(rtp: Self.u32(data, 4), time: NTPTime.seconds(Self.u64(data, 8)), arrived: HostClock.now)
+            let now = Self.u32(data, 4), next = Self.u32(data, 16)
+            if next &- now != senderLatency {
+                senderLatency = next &- now
+                log("airplay: sender's latency \(senderLatency) frames, plus \(AirPlayPlayer.addedLatency) here")
+            }
+            player.sync(rtp: now, time: NTPTime.seconds(Self.u64(data, 8)), arrived: HostClock.now)
         case 0x56 where data.count > 16:
             // A packet asked for again, after a 4-byte header.
             audioPacket(Data(data.dropFirst(4)), resent: true)
