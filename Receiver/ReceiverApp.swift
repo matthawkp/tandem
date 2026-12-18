@@ -135,6 +135,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private var choosingSource: Source?
     /// This Mac's settings, reachable while peeking.
     private let settingsCorner = SettingsCorner()
+    /// This Mac as an AirPlay speaker, on Macs without macOS's own AirPlay Receiver.
+    private var airPlay: AirPlaySpeaker?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -278,6 +280,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         if options.windowedSize == nil { disconnectedSleep = DisconnectedSleep() }
         startListening()
         if options.windowedSize == nil { camera.start(name: name) }
+        if options.windowedSize == nil { updateAirPlay() }
         MonitorMode.refresh { [weak self] in self?.sendSettings() }
         backups.refresh { [weak self] in self?.sendSettings() }
         NotificationCenter.default.addObserver(
@@ -402,6 +405,12 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             sleepItem.submenu = sub
             sleepItem.toolTip = "Until then this \(Machine.kind) stays awake, ready for your \(peerKind). Asleep, it can't be reached over the cable, so wake it with its power button."
             menu.addItem(sleepItem)
+        }
+        if options.windowedSize == nil, AirPlaySpeaker.isOffered {
+            let airPlayItem = toggle("AirPlay Speaker", AirPlaySpeaker.isWanted, #selector(toggleAirPlay))
+            airPlayItem.toolTip = "iPhones, iPads and Macs can play audio through this \(Machine.kind)’s speakers with AirPlay, "
+                + "choosing “\(airPlay?.name ?? AirPlaySpeaker.defaultName)”, while Tandem is open."
+            menu.addItem(airPlayItem)
         }
         if options.windowedSize == nil { addBackupItems(to: menu) }
         menu.addItem(.separator())
@@ -558,6 +567,24 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
 
     @objc private func toggleLoginItem() {
         LoginItem.setEnabled(!LoginItem.isEnabled)
+    }
+
+    @objc private func toggleAirPlay() {
+        AirPlaySpeaker.isWanted.toggle()
+        updateAirPlay()
+    }
+
+    private func updateAirPlay() {
+        let wanted = AirPlaySpeaker.isOffered && AirPlaySpeaker.isWanted
+        if wanted, airPlay == nil {
+            let speaker = AirPlaySpeaker(name: AirPlaySpeaker.defaultName)
+            speaker.start()
+            airPlay = speaker
+        } else if !wanted, let speaker = airPlay {
+            log("airplay: turned off")
+            speaker.stop()
+            airPlay = nil
+        }
     }
 
     @objc private func toggleAutoRestart() {

@@ -82,6 +82,7 @@ targets:
       - Receiver/PeekGlass.swift
       - Receiver/Portal.swift
       - Shared/FloatingAlert.swift
+      - Receiver/AirPlay
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Tests
