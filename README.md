@@ -61,6 +61,10 @@ Described for the common case, a MacBook extending onto an iMac.
   put, but sends nothing until it's shown again. The iMac's keyboard and mouse follow the Mac
   shown. Each Mac keeps its number, and if the Mac shown disconnects or sleeps, the other is
   shown. The keys only switch while two Macs are connected; otherwise they're left alone.
+- **An AirPlay speaker.** macOS only lets 2019 and later iMacs (and other recent Macs) receive
+  AirPlay. On older ones, turn on **AirPlay Speaker** in the display Mac's Tandem settings and
+  iPhones, iPads and Macs can play audio through it while Tandem is open, in step with video.
+  It's AirPlay 1, which answers macOS with the AirPort Express's key, as shairport-sync does.
 
 ## Requirements
 

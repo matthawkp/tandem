@@ -27,9 +27,9 @@ final class AirPlaySpeaker {
     /// `defaults write <Tandem's bundle ID> AirPlaySpeakerOnAnyMac -bool true`, for trying it.
     static var isOffered: Bool { !macHasAirPlayReceiver || UserDefaults.standard.bool(forKey: "AirPlaySpeakerOnAnyMac") }
 
-    /// On unless turned off in Tandem's settings.
+    /// Off until turned on in Tandem's settings, while it's new.
     static var isWanted: Bool {
-        get { UserDefaults.standard.object(forKey: "AirPlaySpeaker") as? Bool ?? true }
+        get { UserDefaults.standard.bool(forKey: "AirPlaySpeaker") }
         set { UserDefaults.standard.set(newValue, forKey: "AirPlaySpeaker") }
     }
 
