@@ -101,10 +101,11 @@ final class AirPlaySpeaker {
         return bytes
     }()
 
-    /// Unencrypted ALAC or PCM, 44.1 kHz 16-bit stereo, over UDP, no password, no metadata.
-    /// macOS 26 lists no AirPlay 1 speaker without ek=1, whatever et says (tried one key at a time).
+    /// ALAC or PCM, 44.1 kHz 16-bit stereo, over UDP, no password, no metadata. macOS 26 lists no
+    /// AirPlay 1 speaker without ek=1 (tried one key at a time), and its Sound output (unlike Music)
+    /// won't connect without et=1, RSA: "No supported authentication types".
     static var txtRecord: Data {
-        let entries = ["txtvers=1", "ch=2", "cn=0,1", "et=0", "ek=1", "sv=false", "da=true", "sr=44100", "ss=16",
+        let entries = ["txtvers=1", "ch=2", "cn=0,1", "et=0,1", "ek=1", "sv=false", "da=true", "sr=44100", "ss=16",
                        "pw=false", "vn=65537", "tp=UDP", "vs=105.1", "am=Tandem", "sf=0x4"]
         var record = Data()
         for entry in entries {

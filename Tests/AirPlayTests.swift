@@ -78,8 +78,8 @@ final class AirPlayTests: XCTestCase {
             entries.append(String(decoding: record[(at + 1)...(at + length)], as: UTF8.self))
             at += 1 + length
         }
-        // Without ek=1 macOS 26 doesn't list the speaker at all.
-        for entry in ["ek=1", "cn=0,1", "ch=2", "sr=44100", "ss=16", "tp=UDP"] { XCTAssertTrue(entries.contains(entry), entry) }
+        // Without ek=1 macOS 26 doesn't list the speaker at all; without et=0,1 its Sound output won't connect.
+        for entry in ["ek=1", "et=0,1", "cn=0,1", "ch=2", "sr=44100", "ss=16", "tp=UDP"] { XCTAssertTrue(entries.contains(entry), entry) }
         XCTAssertEqual(AirPlaySpeaker.deviceID.count, 6)
     }
 
