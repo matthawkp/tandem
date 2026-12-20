@@ -19,7 +19,7 @@ settings:
     MARKETING_VERSION: "1.5"
     CURRENT_PROJECT_VERSION: "1"
     # Tandem Speakers' version: bump it whenever Audio/ changes, so Tandem offers the new driver.
-    TANDEM_AUDIO_VERSION: "1"
+    TANDEM_AUDIO_VERSION: "2"
     ARCHS: "arm64 x86_64"
     ONLY_ACTIVE_ARCH: NO
     GENERATE_INFOPLIST_FILE: NO
