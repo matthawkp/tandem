@@ -228,6 +228,15 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(toggle("Sleep \(peer) with \(this)", prefs.sleepsReceiver, #selector(toggleSleep)))
         menu.addItem(toggle("Wake \(peer) with \(this)", prefs.wakesReceiver, #selector(toggleWake)))
+        let soundItem = toggle("Play Sound on \(peer)", SoundSender.isWanted, #selector(toggleSound))
+        if SoundSender.isWanted && !SoundDriver.isReady {
+            soundItem.state = .mixed
+            soundItem.toolTip = "Tandem Speakers need installing again: choose this to install them."
+        } else {
+            soundItem.toolTip = "This \(this)’s sound plays on the \(peer) while connected: Tandem chooses “Tandem Speakers” as the sound output. "
+                + "The first time, Tandem installs them, which asks for your password."
+        }
+        menu.addItem(soundItem)
 
         menu.addItem(.separator())
         menu.addItem(toggle("Open at Login", LoginItem.isEnabled, #selector(toggleLoginItem)))
@@ -532,6 +541,30 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleWake() {
         controller.prefs.wakesReceiver.toggle()
+    }
+
+    @objc private func toggleSound() {
+        if SoundSender.isWanted && SoundDriver.isReady {
+            SoundSender.isWanted = false
+            return controller.sound.update()
+        }
+        guard !SoundDriver.isReady else {
+            SoundSender.isWanted = true
+            return controller.sound.update()
+        }
+        SoundDriver.install { [weak self] problem in
+            guard let self else { return }
+            if let problem {
+                guard problem != "Cancelled." else { return }
+                let alert = NSAlert()
+                alert.messageText = "Tandem Speakers couldn't be installed"
+                alert.informativeText = problem
+                alert.runModal()
+                return
+            }
+            SoundSender.isWanted = true
+            self.controller.sound.update()
+        }
     }
 
     /// The other Mac's settings menu, as it sent it.

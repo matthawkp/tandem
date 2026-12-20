@@ -100,6 +100,8 @@ final class SenderController: @unchecked Sendable {
     private let pointer = PointerPipeline(immediate: !UserDefaults.standard.bool(forKey: "DisableImmediateCursor"))
     private let inputPlayer = InputPlayer()
     private let remotePeek = RemotePeek()
+    /// This Mac's sound, played on the display Mac.
+    let sound = SoundSender()
     private let fileReceiver = FileReceiver()
     /// ⌃⌥1, ⌃⌥2, ⌃⌥← and ⌃⌥→, while the display Mac has more than one Mac connected.
     private let switchKeys = SwitchHotKeys()
@@ -403,7 +405,7 @@ final class SenderController: @unchecked Sendable {
                     self.lineupChanged(lineup)
                 }
             case .frame, .status, .ping, .display, .probe, .inputState, .cameraFrame, .about, .cursor, .cursorShape,
-                 .settingsChoice, .features, .show:
+                 .settingsChoice, .features, .show, .sound:
                 break
             }
         }
@@ -523,6 +525,11 @@ final class SenderController: @unchecked Sendable {
         features.appendLE(Wire.Capabilities([.files, .swap, .backups]).rawValue)
         channel.send(.features, features)
         remotePeek.available = hello.capabilities.contains(.peek) && isShown
+        if hello.capabilities.contains(.sound), case .hostPort(let host, _)? = channel.connection.currentPath?.remoteEndpoint {
+            sound.connected(to: host, interface: channel.connection.currentPath?.availableInterfaces.first(where: Wire.isThunderbolt))
+        } else {
+            sound.disconnected()
+        }
         if !hello.capabilities.contains(.brightness) {
             receiverBrightness = nil
         } else if hello.brightness >= 0 {
@@ -605,6 +612,7 @@ final class SenderController: @unchecked Sendable {
 
     private func disconnected(_ error: Error?) {
         log("disconnected\(error.map { ": \($0)" } ?? "")")
+        sound.disconnected()
         lineup = nil
         switchKeys.enabled = false
         remotePeek.available = false

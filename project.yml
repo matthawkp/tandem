@@ -42,6 +42,12 @@ targets:
     dependencies:
       - target: TandemCamera
         embed: true
+      # The sound driver, copied to /Library/Audio/Plug-Ins/HAL when sound is turned on.
+      - target: TandemAudio
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Library/Audio
       # Connecting to the display Mac's backup folder (Sender/TimeMachineSetup.swift).
       - sdk: NetFS.framework
   TandemCamera:
@@ -60,6 +66,22 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Support/Camera.entitlements
         SKIP_INSTALL: YES
         MACOSX_DEPLOYMENT_TARGET: "12.3"
+  # Tandem Speakers: an AudioServerPlugIn that coreaudiod loads (Audio/TandemAudio.c).
+  TandemAudio:
+    type: bundle
+    platform: macOS
+    sources:
+      - Audio
+    settings:
+      base:
+        PRODUCT_NAME: TandemAudio
+        PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Audio
+        WRAPPER_EXTENSION: driver
+        INFOPLIST_FILE: Audio/TandemAudio-Info.plist
+        # Bumped whenever the driver changes, so Tandem offers to install the new one.
+        TANDEM_AUDIO_VERSION: "1"
+        SKIP_INSTALL: YES
+        GCC_C_LANGUAGE_STANDARD: gnu11
   # Unit tests for the parts that need no second Mac: the wire format, and a frame going through
   # the encoder and the renderer. Run with: xcodebuild test -project Tandem.xcodeproj -scheme TandemTests
   TandemTests:
@@ -82,7 +104,6 @@ targets:
       - Receiver/PeekGlass.swift
       - Receiver/Portal.swift
       - Shared/FloatingAlert.swift
-      - Receiver/AirPlay
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Tests

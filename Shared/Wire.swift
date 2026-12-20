@@ -33,6 +33,11 @@ import os
 //                               that isn't shown sends no frames until it is.
 //   show  (sender -> receiver)  u8 Show, u8 number: show another Mac (⌃⌥1, ⌃⌥→… on its keyboard)
 //
+// Sound has its own connection (soundPort), so it never waits behind a frame. The extending Mac
+// opens it to the display Mac's address on the cable once the display Mac's hello says `sound`:
+//   sound (extending -> display) u32 sample rate, u32 channels, then interleaved Float32 frames:
+//                               what's playing on the extending Mac's "Tandem Speakers"
+//
 // The camera has its own service (cameraServiceType, cameraPort), used by the sender's camera
 // switcher, which serves the result to its camera extension on switcherPort:
 //   cameraFrame  u32 width, u32 height, then BGRA rows packed tightly
@@ -48,6 +53,8 @@ enum Wire {
     static let cameraPort: UInt16 = 51516
     /// Tandem on the sender serves its switched camera to its camera extension, on this Mac only.
     static let switcherPort: UInt16 = 51517
+    /// The display Mac listens here, on the cable only, for the sound of the Macs it shows.
+    static let soundPort: UInt16 = 51518
 
     enum Kind: UInt8 {
         case hello = 1
@@ -92,6 +99,8 @@ enum Wire {
         /// From the display Mac, to a Mac that said it takes them (`Capabilities.backups`): a
         /// `BackupShare` as JSON, the folder it shares for Time Machine. Older versions ignore it.
         case backup = 25
+        /// Over the sound connection only: a piece of the extending Mac's sound (see above).
+        case sound = 26
     }
 
     /// Bumped whenever the two apps stop understanding each other.
@@ -128,6 +137,8 @@ enum Wire {
         /// From the extending Mac: sets up Time Machine when the display Mac shares a backup
         /// folder (a `backup` message).
         static let backups = Capabilities(rawValue: 512)
+        /// From the display Mac: plays the extending Mac's sound, sent over the sound connection.
+        static let sound = Capabilities(rawValue: 1024)
     }
 
     /// Peeking from the extending Mac's own keyboard and trackpad.

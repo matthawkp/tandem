@@ -20,6 +20,7 @@
 	<key>NSLocalNetworkUsageDescription</key><string>Tandem joins this Mac to your other Mac over the Thunderbolt cable.</string>
 	<key>NSBonjourServices</key><array><string>_tandem._tcp</string><string>_tandemext._tcp</string><string>_tandemcam._tcp</string></array>
 	<key>NSAppleEventsUsageDescription</key><string>Tandem asks the Finder to put files you bring over from your other Mac where you let go of them.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Tandem plays this Mac's sound on your other Mac. It records Tandem Speakers to send it there, never a microphone.</string>
 	<key>NSCameraUsageDescription</key><string>Tandem Camera switches between this Mac's camera and the other Mac's. When this Mac is a display, the Mac it shows can use its camera.</string>
 </dict>
 </plist>

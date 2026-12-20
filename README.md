@@ -61,10 +61,13 @@ Described for the common case, a MacBook extending onto an iMac.
   put, but sends nothing until it's shown again. The iMac's keyboard and mouse follow the Mac
   shown. Each Mac keeps its number, and if the Mac shown disconnects or sleeps, the other is
   shown. The keys only switch while two Macs are connected; otherwise they're left alone.
-- **An AirPlay speaker.** macOS only lets 2019 and later iMacs (and other recent Macs) receive
-  AirPlay. On older ones, turn on **AirPlay Speaker** in the display Mac's Tandem settings and
-  iPhones, iPads and Macs can play audio through it while Tandem is open, in step with video.
-  It's AirPlay 1, which answers macOS with the AirPort Express's key, as shairport-sync does.
+- **Sound on the display Mac.** Turn on **Play Sound on the iMac** in the Tandem menu and the
+  Mac's sound plays on the iMac's speakers while connected, about 50 ms behind, with the volume
+  keys working as usual. The first time, Tandem installs **Tandem Speakers** (a small sound
+  driver; macOS asks for your password) and chooses it as the sound output. Picking AirPods or
+  the Mac's own speakers in the Sound menu moves the sound there; picking Tandem Speakers brings
+  it back. macOS shows its orange microphone dot while sound is being sent: Tandem records
+  Tandem Speakers, never a microphone.
 
 ## Requirements
 

@@ -111,6 +111,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private var sleepAssertion: IOPMAssertionID = 0
     private var disconnectedSleep: DisconnectedSleep?
     private let camera = CameraServer()
+    /// Plays the sound of the Macs connected, sent over the cable.
+    private let sound = SoundServer()
     /// What the other Mac last asked for; reapplied when the screen wakes.
     private var wantedBrightness: Float?
     private var activityAssertion: IOPMAssertionID = 0
@@ -135,8 +137,6 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private var choosingSource: Source?
     /// This Mac's settings, reachable while peeking.
     private let settingsCorner = SettingsCorner()
-    /// This Mac as an AirPlay speaker, on Macs without macOS's own AirPlay Receiver.
-    private var airPlay: AirPlaySpeaker?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -280,7 +280,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         if options.windowedSize == nil { disconnectedSleep = DisconnectedSleep() }
         startListening()
         if options.windowedSize == nil { camera.start(name: name) }
-        if options.windowedSize == nil { updateAirPlay() }
+        sound.start()
         MonitorMode.refresh { [weak self] in self?.sendSettings() }
         backups.refresh { [weak self] in self?.sendSettings() }
         NotificationCenter.default.addObserver(
@@ -405,12 +405,6 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             sleepItem.submenu = sub
             sleepItem.toolTip = "Until then this \(Machine.kind) stays awake, ready for your \(peerKind). Asleep, it can't be reached over the cable, so wake it with its power button."
             menu.addItem(sleepItem)
-        }
-        if options.windowedSize == nil, AirPlaySpeaker.isOffered {
-            let airPlayItem = toggle("AirPlay Speaker", AirPlaySpeaker.isWanted, #selector(toggleAirPlay))
-            airPlayItem.toolTip = "iPhones, iPads and Macs can play audio through this \(Machine.kind)’s speakers with AirPlay, "
-                + "choosing “\(airPlay?.name ?? AirPlaySpeaker.defaultName)”, while Tandem is open."
-            menu.addItem(airPlayItem)
         }
         if options.windowedSize == nil { addBackupItems(to: menu) }
         menu.addItem(.separator())
@@ -567,24 +561,6 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
 
     @objc private func toggleLoginItem() {
         LoginItem.setEnabled(!LoginItem.isEnabled)
-    }
-
-    @objc private func toggleAirPlay() {
-        AirPlaySpeaker.isWanted.toggle()
-        updateAirPlay()
-    }
-
-    private func updateAirPlay() {
-        let wanted = AirPlaySpeaker.isOffered && AirPlaySpeaker.isWanted
-        if wanted, airPlay == nil {
-            let speaker = AirPlaySpeaker(name: AirPlaySpeaker.defaultName)
-            speaker.start()
-            airPlay = speaker
-        } else if !wanted, let speaker = airPlay {
-            log("airplay: turned off")
-            speaker.stop()
-            airPlay = nil
-        }
     }
 
     @objc private func toggleAutoRestart() {
@@ -746,7 +722,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         if renderer.supportsBC7 { hello.capabilities.insert(.bc7) }
         hello.capabilities.insert(.cursor)
         if Role.canExtend { hello.capabilities.insert(.swap) }
-        hello.capabilities.formUnion([.peek, .settings])
+        hello.capabilities.formUnion([.peek, .settings, .sound])
         // Even while the screen is asleep (just woken from sleep, say): the brightness is then
         // unknown, and set once the screen is back.
         if options.windowedSize == nil, BuiltInBrightness.hasPanel {
@@ -899,7 +875,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 log("\(source.name) asked to show \(request == .number ? "Mac \(number)" : "\(request)")")
                 _ = self.switchKey(request, number)
             }
-        case .hello, .ack, .ping, .probeAck, .cameraFrame, .file, .lineup, .backup:
+        case .hello, .ack, .ping, .probeAck, .cameraFrame, .file, .lineup, .backup, .sound:
             break
         }
     }
