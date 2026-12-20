@@ -520,7 +520,7 @@ final class SenderController: @unchecked Sendable {
         peer = Peer(name: hello.name, kind: hello.kind)
         Peer.last = peer
         channel.send(.about, Peer.this.encoded())
-        // This Mac can always be a display, which only needs macOS 11.
+        // This Mac can always be a display, which only needs macOS 12.
         var features = Data()
         features.appendLE(Wire.Capabilities([.files, .swap, .backups]).rawValue)
         channel.send(.features, features)

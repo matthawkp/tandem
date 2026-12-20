@@ -73,7 +73,7 @@ Described for the common case, a MacBook extending onto an iMac.
 
 - Two Macs and a **Thunderbolt** cable (not a USB-C charge cable). 2014–15 5K iMacs need Apple's
   Thunderbolt 3 to Thunderbolt 2 adapter.
-- The Mac you extend: macOS 14 Sonoma or later. The display Mac: macOS 11 Big Sur or later.
+- The Mac you extend: macOS 14 Sonoma or later. The display Mac: macOS 12 Monterey or later (a 2014 5K iMac, which stops at Big Sur, can use Tandem 1.5).
 - Permissions, asked for at setup: Screen Recording (needed), Accessibility (keyboard, mouse,
   brightness keys, peeking), Camera (Tandem Camera), and control of the Finder (placing files
   brought across).
@@ -91,7 +91,7 @@ One universal app (Apple silicon and Intel) with two roles:
 - `Shared/` holds the wire protocol (`Wire.swift`: length-prefixed messages over one TCP
   connection), file transfer, permissions and the event tap.
 
-Code in `Sender/` is marked `@available(macOS 14, *)`; the rest builds for macOS 11, and the
+Code in `Sender/` is marked `@available(macOS 14, *)`; the rest builds for macOS 12, and the
 camera extension for 12.3.
 
 Tandem can't go on the Mac App Store: it relies on private frameworks the store doesn't allow,

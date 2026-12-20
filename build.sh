@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds build/Tandem.app: one universal app for both Macs (extending needs macOS 14+, a display macOS 11+), with its Tandem Camera
+# Builds build/Tandem.app: one universal app for both Macs (extending needs macOS 14+, a display macOS 12+), with its Tandem Camera
 # extension. Each Mac picks its role on first launch.
 #
 # Xcode signs it with the developer account signed in to Xcode. The team ID is in Support/team
