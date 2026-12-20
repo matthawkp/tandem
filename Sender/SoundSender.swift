@@ -358,6 +358,10 @@ final class SoundSender {
             return log("sound: couldn't start reading Tandem Speakers: \(started)")
         }
         reader = (device, proc)
+        queue.async { [self] in
+            sentFrames = 0
+            lastReport = Date()
+        }
         log("sound: sending")
     }
 
