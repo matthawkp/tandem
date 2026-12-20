@@ -1,0 +1,4 @@
+#!/bin/sh
+# An older Tandem Speakers must not leave files behind.
+rm -rf "/Library/Audio/Plug-Ins/HAL/TandemAudio.driver"
+exit 0

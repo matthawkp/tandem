@@ -14,6 +14,7 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key><string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key><true/>
+	<key>TandemAudioVersion</key><string>$(TANDEM_AUDIO_VERSION)</string>
 	<key>NSHumanReadableCopyright</key><string>© 2026 Tandem contributors. MIT licence.</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSHighResolutionCapable</key><true/>

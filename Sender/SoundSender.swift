@@ -1,67 +1,54 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
 import Network
 
 /// Tandem's sound driver (Audio/TandemAudio.c): "Tandem Speakers" in the Sound menu, and the hidden
-/// reader it plays into. Comes inside Tandem.app and is copied to /Library/Audio/Plug-Ins/HAL,
-/// with the user's password, the first time sound is turned on.
+/// reader it plays into. Comes inside Tandem.app as a signed installer package, which Tandem opens
+/// in the macOS Installer the first time sound is turned on (and when a newer driver comes with it).
 enum SoundDriver {
     static let outputUID = "com.tandem.audio.speakers"
     static let readerUID = "com.tandem.audio.reader"
     static let outputName = "Tandem Speakers"
     static let installed = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/TandemAudio.driver")
-    static var bundled: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Library/Audio/TandemAudio.driver") }
+    static var package: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Library/Audio/Tandem Speakers.pkg") }
+    /// The driver version the package inside this Tandem installs.
+    static var bundledVersion: String? { Bundle.main.object(forInfoDictionaryKey: "TandemAudioVersion") as? String }
 
-    static func version(at url: URL) -> String? {
-        (NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"]) as? String
+    static var installedVersion: String? {
+        (NSDictionary(contentsOf: installed.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"]) as? String
     }
 
     /// Installed, the same as the one inside this Tandem, and loaded by macOS.
     static var isReady: Bool {
-        version(at: installed) != nil && version(at: installed) == version(at: bundled) && AudioDevices.device(uid: outputUID) != nil
+        installedVersion != nil && installedVersion == bundledVersion && AudioDevices.device(uid: outputUID) != nil
     }
 
-    /// Copies the driver in and restarts macOS's sound service so it's loaded. macOS asks for an
-    /// administrator's password. `done` is called on the main queue with nil, or what went wrong.
-    static func install(done: @escaping (String?) -> Void) {
-        guard version(at: bundled) != nil else { return done("This Tandem has no sound driver inside it.") }
-        func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let shell = "rm -rf \(quoted(installed.path)) && /usr/bin/ditto \(quoted(bundled.path)) \(quoted(installed.path))"
-            + " && /usr/sbin/chown -R root:wheel \(quoted(installed.path))"
-            + " && (/usr/bin/killall coreaudiod || /usr/bin/killall -9 coreaudiod || true)"
-        let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\""
-            + " with prompt \"Tandem wants to add Tandem Speakers, to play this Mac's sound on the other Mac.\" with administrator privileges"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        let errors = Pipe()
-        process.standardError = errors
-        process.terminationHandler = { process in
-            let message = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard process.terminationStatus == 0 else {
-                log("sound: driver install failed: \(message)")
-                return DispatchQueue.main.async { done(message.contains("-128") ? "Cancelled." : "Couldn't install the sound driver.") }
-            }
-            // macOS's sound service takes a moment to start again and load it.
-            func wait(_ tries: Int) {
-                if AudioDevices.device(uid: outputUID) != nil {
-                    log("sound: driver installed, version \(version(at: installed) ?? "?")")
-                    return done(nil)
-                }
-                guard tries > 0 else {
-                    log("sound: driver installed but \(outputName) didn't appear")
-                    return done("Tandem Speakers didn't appear. Restarting this Mac should bring them.")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { wait(tries - 1) }
-            }
-            DispatchQueue.main.async { wait(20) }
+    /// An older one is installed: the menu offers to update it.
+    static var needsUpdate: Bool { installedVersion != nil && installedVersion != bundledVersion }
+
+    private static var waiting: Timer?
+
+    /// Opens the package in the Installer, then calls `ready` (main queue) once Tandem Speakers
+    /// have appeared. If the Installer is closed without installing, nothing more happens.
+    static func install(ready: @escaping () -> Void) {
+        guard FileManager.default.fileExists(atPath: package.path) else {
+            return log("sound: no Tandem Speakers.pkg inside this Tandem")
         }
-        do {
-            try process.run()
-        } catch {
-            done("Couldn't ask for the password: \(error.localizedDescription)")
+        log("sound: opening the Tandem Speakers installer")
+        NSWorkspace.shared.open(package)
+        waiting?.invalidate()
+        let started = Date()
+        waiting = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+            if isReady {
+                timer.invalidate()
+                log("sound: Tandem Speakers installed, version \(installedVersion ?? "?")")
+                ready()
+            } else if Date().timeIntervalSince(started) > 30 * 60 {
+                timer.invalidate()
+                log("sound: Tandem Speakers weren't installed")
+            }
         }
     }
 }

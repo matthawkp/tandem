@@ -1,0 +1,6 @@
+#!/bin/sh
+# macOS loads sound drivers when its sound service starts: start it again. Sound stops for a
+# moment; the Mac doesn't need restarting.
+/usr/sbin/chown -R root:wheel "/Library/Audio/Plug-Ins/HAL/TandemAudio.driver"
+/usr/bin/killall coreaudiod 2>/dev/null || /usr/bin/killall -9 coreaudiod 2>/dev/null || true
+exit 0

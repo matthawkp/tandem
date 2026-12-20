@@ -231,10 +231,12 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let soundItem = toggle("Play Sound on \(peer)", SoundSender.isWanted, #selector(toggleSound))
         if SoundSender.isWanted && !SoundDriver.isReady {
             soundItem.state = .mixed
-            soundItem.toolTip = "Tandem Speakers need installing again: choose this to install them."
+            soundItem.toolTip = SoundDriver.needsUpdate
+                ? "This Tandem comes with newer Tandem Speakers: choose this to install them."
+                : "Tandem Speakers aren't installed: choose this to install them."
         } else {
             soundItem.toolTip = "This \(this)’s sound plays on the \(peer) while connected: Tandem chooses “Tandem Speakers” as the sound output. "
-                + "The first time, Tandem installs them, which asks for your password."
+                + "The first time, the Installer adds them to this \(this), asking for this \(this)’s user name and password."
         }
         menu.addItem(soundItem)
 
@@ -552,18 +554,9 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SoundSender.isWanted = true
             return controller.sound.update()
         }
-        SoundDriver.install { [weak self] problem in
-            guard let self else { return }
-            if let problem {
-                guard problem != "Cancelled." else { return }
-                let alert = NSAlert()
-                alert.messageText = "Tandem Speakers couldn't be installed"
-                alert.informativeText = problem
-                alert.runModal()
-                return
-            }
+        SoundDriver.install { [weak self] in
             SoundSender.isWanted = true
-            self.controller.sound.update()
+            self?.controller.sound.update()
         }
     }
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!-- The macOS Installer window for Tandem Speakers. Filled in by Tools/driver-pkg.sh. -->
+<installer-gui-script minSpecVersion="2">
+    <title>Tandem Speakers</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
+    <choices-outline><line choice="driver"/></choices-outline>
+    <choice id="driver" visible="false"><pkg-ref id="PKG_ID"/></choice>
+    <pkg-ref id="PKG_ID" version="PKG_VERSION" onConclusion="none">driver.pkg</pkg-ref>
+</installer-gui-script>

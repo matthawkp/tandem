@@ -18,6 +18,8 @@ settings:
     # The one place the version is set; build.sh and release.sh only add the build number.
     MARKETING_VERSION: "1.5"
     CURRENT_PROJECT_VERSION: "1"
+    # Tandem Speakers' version: bump it whenever Audio/ changes, so Tandem offers the new driver.
+    TANDEM_AUDIO_VERSION: "1"
     ARCHS: "arm64 x86_64"
     ONLY_ACTIVE_ARCH: NO
     GENERATE_INFOPLIST_FILE: NO
@@ -39,15 +41,18 @@ targets:
         INFOPLIST_FILE: Support/Tandem-Info.plist
         CODE_SIGN_ENTITLEMENTS: Support/Tandem.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sender/CGVirtualDisplay.h
+        # Tools/driver-pkg.sh signs with the keychain's certificates and reads the built driver.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      - name: Pack Tandem Speakers
+        script: exec "$SRCROOT/Tools/driver-pkg.sh"
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: TandemCamera
         embed: true
-      # The sound driver, copied to /Library/Audio/Plug-Ins/HAL when sound is turned on.
+      # The sound driver: goes in as Contents/Library/Audio/Tandem Speakers.pkg (postBuildScripts).
       - target: TandemAudio
-        embed: true
-        copy:
-          destination: wrapper
-          subpath: Contents/Library/Audio
+        embed: false
       # Connecting to the display Mac's backup folder (Sender/TimeMachineSetup.swift).
       - sdk: NetFS.framework
   TandemCamera:
@@ -71,15 +76,13 @@ targets:
     type: bundle
     platform: macOS
     sources:
-      - Audio
+      - Audio/TandemAudio.c
     settings:
       base:
         PRODUCT_NAME: TandemAudio
         PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Audio
         WRAPPER_EXTENSION: driver
         INFOPLIST_FILE: Audio/TandemAudio-Info.plist
-        # Bumped whenever the driver changes, so Tandem offers to install the new one.
-        TANDEM_AUDIO_VERSION: "1"
         SKIP_INSTALL: YES
         GCC_C_LANGUAGE_STANDARD: gnu11
   # Unit tests for the parts that need no second Mac: the wire format, and a frame going through
