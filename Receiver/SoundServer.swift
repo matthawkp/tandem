@@ -180,10 +180,13 @@ final class SoundPlayer {
         defer { os_unfair_lock_unlock(&lock) }
         let rate = Double(max(sampleRate, 1))
         let target = rate * Self.target
-        let fill = written - read
+        var fill = written - read
         if !playing && Double(fill) >= target {
+            // Start at the target, not with whatever piled up before the output was going.
+            read = written - Int(target)
             playing = true
-            level = Double(fill)
+            level = target
+            fill = written - read
         }
         let left = buffers.count > 0 ? buffers[0].mData?.assumingMemoryBound(to: Float.self) : nil
         let right = buffers.count > 1 ? buffers[1].mData?.assumingMemoryBound(to: Float.self) : left

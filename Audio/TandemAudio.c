@@ -211,6 +211,8 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
 #pragma mark Properties
 
 static Boolean HasProperty(AudioServerPlugInDriverRef d, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a) {
+    // Needs a qualifier to answer, so asking without one would say no.
+    if (id == kObject_PlugIn && a->mSelector == kAudioPlugInPropertyTranslateUIDToDevice) return true;
     UInt32 size;
     return GetPropertyDataSize(d, id, pid, a, 0, NULL, &size) == 0;
 }
@@ -226,6 +228,10 @@ static OSStatus IsPropertySettable(AudioServerPlugInDriverRef d, AudioObjectID i
 }
 
 static OSStatus GetPropertyDataSize(AudioServerPlugInDriverRef d, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a, UInt32 qs, const void *q, UInt32 *out) {
+    if (id == kObject_PlugIn && a->mSelector == kAudioPlugInPropertyTranslateUIDToDevice) {
+        *out = sizeof(AudioObjectID);
+        return 0;
+    }
     // Asks for the value into a buffer large enough for any of them, and reports the size taken.
     UInt8 scratch[512];
     UInt32 size = 0;
