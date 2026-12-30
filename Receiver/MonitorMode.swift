@@ -69,19 +69,35 @@ final class DisconnectedSleep {
         didSet { if oldValue && !paused { since = Date() } }
     }
 
+    /// This Mac may sleep now, by macOS's own settings: its other Mac doesn't need it.
+    var letsSleep = false {
+        didSet { if letsSleep != oldValue { letsSleep ? release() : hold() } }
+    }
+
     private var since = Date()
     private var assertion: IOPMAssertionID = 0
     private var timer: Timer?
 
     init() {
-        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "Tandem is ready for the other Mac" as CFString, &assertion)
+        hold()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.check() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.since = Date()
         }
+    }
+
+    private func hold() {
+        guard assertion == 0 else { return }
+        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                    "Tandem is ready for the other Mac" as CFString, &assertion)
+    }
+
+    private func release() {
+        guard assertion != 0 else { return }
+        IOPMAssertionRelease(assertion)
+        assertion = 0
     }
 
     private func check() {

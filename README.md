@@ -50,6 +50,14 @@ Described for the common case, a MacBook extending onto an iMac.
 - **Sleeps and wakes together, like a monitor.** Only the iMac's screen sleeps: a sleeping iMac
   drops off the Thunderbolt link and couldn't be woken over it. Both Macs can open Tandem at login,
   and the iMac can start up after a power cut.
+- **Or lets the iMac sleep on its own.** For a Mac that's always on, a Mac mini say, turn on **Sleep
+  While Connected** in the iMac's settings: with nobody using either Mac, the iMac sleeps as set
+  in its own System Settings. It stays awake while you use the other Mac, or while an app there
+  keeps the screen on, as for a video. Press a key on the iMac to wake it.
+- **Updates itself, when you say so.** **Check for Updates…** in either Mac's menu finds a newer
+  Tandem and installs it on that Mac, with nobody needing to be at it. The new version must be
+  signed by the same developer and notarised by Apple, and if it doesn't start, the last one is
+  put back. It can also check once a day; that's off until you turn it on.
 - **Swap roles** from either Mac's menu, and the iMac's settings appear in the MacBook's menu.
 - **Time Machine to the iMac, over the cable.** Optionally, the iMac shares a folder for the
   MacBook's Time Machine backups, with a size limit, reached by a name only the Thunderbolt link
@@ -83,6 +91,18 @@ Described for the common case, a MacBook extending onto an iMac.
 
 Install `Tandem.app` on both Macs, open it, and choose each Mac's role; it suggests one.
 
+### A Mac with no screen of its own
+
+For a Mac mini or other Mac that only ever shows on the iMac:
+
+- Keep it on: in its System Settings → Energy, turn on **Prevent automatic sleeping when the
+  display is off** and **Start up automatically after a power failure**. A sleeping Mac can't be
+  reached over the cable. An app or `caffeinate -d` that keeps its *display* on isn't needed, and
+  keeps the iMac awake too.
+- Leave **Open at Login** on in Tandem's menu on both Macs.
+- Tandem starts once you've logged in. With FileVault on, someone has to type the password after a
+  restart first: turn on Remote Login or Screen Sharing, or keep a screen to hand.
+
 ## How it's built
 
 One universal app (Apple silicon and Intel) with two roles:
@@ -103,8 +123,9 @@ brightness and CoreBrightness for True Tone.
 
 ### Security
 
-Tandem only talks over the Thunderbolt Bridge, the cable between the two Macs: connections from
-any other network, or from other apps on the same Mac, are refused. The link itself isn't
+Between the two Macs, Tandem only talks over the Thunderbolt Bridge, the cable itself: connections
+from any other network, or from other apps on the same Mac, are refused. It goes on the internet
+only to look for updates, on GitHub, when you ask it to or have turned on checking automatically. The link itself isn't
 encrypted or authenticated, so anything plugged into the other end of the cable is trusted,
 though what it sends is checked before it's used.
 
@@ -156,7 +177,8 @@ xcodebuild test -project Tandem.xcodeproj -scheme TandemTests -destination platf
 
 `Tests/` covers what needs no second Mac: the messages that cross the cable, and a picture going
 through the encoder and out of the renderer pixel for pixel. They're signed to run locally, so
-they need no developer account (generate the project first: `xcodegen generate`, with
+they need no developer account (`Tools/update-test.sh`, which tries real updates with signed copies,
+does; generate the project first: `xcodegen generate`, with
 `TANDEM_TEAM` and `TANDEM_BUNDLE_ID` set as `build.sh` does).
 
 ## Licence

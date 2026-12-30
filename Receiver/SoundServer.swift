@@ -26,6 +26,19 @@ final class SoundServer {
     private var suppressEcho: (sender: ObjectIdentifier, remote: SoundState, output: String?, muted: Bool?, until: DispatchTime)?
     private var settle: DispatchWorkItem?
 
+    /// Stop the players' audio while nothing sounds, which otherwise keeps this Mac awake. The
+    /// start of the next sound may be lost, so only when this Mac may sleep. Main queue.
+    var restsWhenQuiet = false {
+        didSet {
+            guard restsWhenQuiet != oldValue else { return }
+            queue.async { [self, restsWhenQuiet] in
+                rests = restsWhenQuiet
+                players.values.forEach { $0.player.setRests(restsWhenQuiet) }
+            }
+        }
+    }
+    private var rests = false      // on `queue`
+
     func start() {
         do {
             let listener = try NWListener(using: Wire.tcpParameters(allowWiFi: false), on: NWEndpoint.Port(rawValue: Wire.soundPort)!)
@@ -47,6 +60,7 @@ final class SoundServer {
         }
         let channel = MessageChannel(connection, queue: queue)
         let player = SoundPlayer()
+        player.setRests(rests)
         let id = ObjectIdentifier(channel)
         channel.onReady = { [weak self, weak channel] in
             guard let self, let channel, self.players[id] != nil else { return }
@@ -189,6 +203,12 @@ final class SoundPlayer {
     private var underruns = 0
     private var adjustments = 0
     private var stopped = false
+    private var rests = false
+    /// The engine is stopped, there having been nothing to hear for a while.
+    private var resting = false
+    private var lastHeard = DispatchTime.now()
+    private var quietTimer: Timer?         // main queue
+    private static let restAfter = 20.0
     private var lastReport = DispatchTime.now()
 
     init() {
@@ -210,6 +230,26 @@ final class SoundPlayer {
         os_unfair_lock_lock(&lock)
         if stopped { return os_unfair_lock_unlock(&lock) }
         let starting = rate != sampleRate
+        var waking = false
+        if rests || resting {
+            // Not just zeros: muted sound has a sign, and some apps send faint noise as silence.
+            let heard = body.withUnsafeBytes { raw in
+                let samples = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
+                return (0..<frames * 2).contains { abs(samples[$0]) > 0.00001 }
+            }
+            if heard {
+                lastHeard = .now()
+                waking = resting
+                resting = false
+            } else if resting {
+                return os_unfair_lock_unlock(&lock)
+            }
+        }
+        if waking {
+            // From here, not from what was left when it stopped.
+            read = written
+            playing = false
+        }
         if starting {
             sampleRate = rate
             written = 0
@@ -237,7 +277,11 @@ final class SoundPlayer {
             adjustments = 0
         }
         os_unfair_lock_unlock(&lock)
-        if starting { start(rate: rate) }
+        if starting {
+            start(rate: rate)
+        } else if waking {
+            DispatchQueue.main.async { self.startEngine() }
+        }
         if report {
             log("sound: last minute \(stats.0) gaps (pauses or underruns), \(stats.1) frames nudged, \(stats.2 * 1000 / rate) ms buffered")
         }
@@ -268,7 +312,35 @@ final class SoundPlayer {
         }
     }
 
+    /// Whether to stop the audio while there's nothing to hear.
+    func setRests(_ on: Bool) {
+        os_unfair_lock_lock(&lock)
+        rests = on
+        lastHeard = .now()
+        os_unfair_lock_unlock(&lock)
+        DispatchQueue.main.async { [self] in
+            quietTimer?.invalidate()
+            quietTimer = on ? Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.restIfQuiet() } : nil
+        }
+    }
+
+    private func restIfQuiet() {
+        guard engine.isRunning else { return }
+        os_unfair_lock_lock(&lock)
+        let quiet = Double(DispatchTime.now().uptimeNanoseconds - lastHeard.uptimeNanoseconds) / 1e9
+        let rest = rests && !resting && !stopped && quiet > Self.restAfter
+        if rest { resting = true }
+        os_unfair_lock_unlock(&lock)
+        guard rest else { return }
+        log("sound: quiet for \(Int(quiet)) s, resting")
+        engine.stop()
+    }
+
     private func startEngine() {
+        os_unfair_lock_lock(&lock)
+        let wanted = !resting && !stopped
+        os_unfair_lock_unlock(&lock)
+        guard wanted else { return }
         engine.prepare()
         do {
             try engine.start()
@@ -285,6 +357,8 @@ final class SoundPlayer {
         DispatchQueue.main.async { [self] in
             if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
             configObserver = nil
+            quietTimer?.invalidate()
+            quietTimer = nil
             engine.stop()
         }
     }

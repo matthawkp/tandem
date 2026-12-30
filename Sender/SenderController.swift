@@ -104,6 +104,7 @@ final class SenderController: @unchecked Sendable {
     /// This Mac's sound, played on the display Mac.
     let sound = SoundSender()
     private let fileReceiver = FileReceiver()
+    private let restMonitor = RestMonitor()
     /// ⌃⌥1, ⌃⌥2, ⌃⌥← and ⌃⌥→, while the display Mac has more than one Mac connected.
     private let switchKeys = SwitchHotKeys()
     /// The Macs the display Mac has connected, and which it shows. Nil from a display Mac with
@@ -404,6 +405,17 @@ final class SenderController: @unchecked Sendable {
                     guard self.channel === channel else { return }
                     self.lineupChanged(lineup)
                 }
+            case .rest:
+                let asked = body.first == 1
+                DispatchQueue.main.async {
+                    guard self.channel === channel else { return }
+                    log("\(self.peerKind) \(asked ? "may sleep while this Mac is idle" : "stays awake while connected")")
+                    self.restMonitor.onChange = { [weak self, weak channel] rest in
+                        guard let self, let channel, self.channel === channel else { return }
+                        channel.send(.rest, Data([rest.rawValue]))
+                    }
+                    self.restMonitor.setEnabled(asked)
+                }
             case .frame, .status, .ping, .display, .probe, .inputState, .cameraFrame, .about, .cursor, .cursorShape,
                  .settingsChoice, .features, .show, .sound, .soundState:
                 break
@@ -521,7 +533,7 @@ final class SenderController: @unchecked Sendable {
         Peer.last = peer
         channel.send(.about, Peer.this.encoded())
         // This Mac can always be a display, which only needs macOS 12.
-        var capabilities: Wire.Capabilities = [.files, .swap, .backups]
+        var capabilities: Wire.Capabilities = [.files, .swap, .backups, .rest]
         if OwnInput.isMissing(kind: Machine.kind, devices: OwnInput.devices()) {
             log("this Mac has no keyboard or mouse of its own")
             capabilities.insert(.noInput)
@@ -623,6 +635,7 @@ final class SenderController: @unchecked Sendable {
     private func disconnected(_ error: Error?) {
         log("disconnected\(error.map { ": \($0)" } ?? "")")
         sound.disconnected()
+        restMonitor.setEnabled(false)
         lineup = nil
         switchKeys.enabled = false
         remotePeek.available = false

@@ -1,6 +1,7 @@
 # Build products (build.sh, release.sh) and Xcode's working files
 build/
 .xcode/
+.xcode-update-test/
 DerivedData/
 *.xcarchive
 *.dmg

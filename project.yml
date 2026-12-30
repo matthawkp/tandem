@@ -16,7 +16,7 @@ settings:
     SWIFT_VERSION: "5.0"
     ENABLE_HARDENED_RUNTIME: YES
     # The one place the version is set; build.sh and release.sh only add the build number.
-    MARKETING_VERSION: "1.7.2"
+    MARKETING_VERSION: "1.8b1"
     CURRENT_PROJECT_VERSION: "1"
     # Tandem Speakers' version: bump it whenever Audio/ changes, so Tandem offers the new driver.
     TANDEM_AUDIO_VERSION: "3"
@@ -108,6 +108,8 @@ targets:
       - Receiver/PeekGlass.swift
       - Receiver/Portal.swift
       - Shared/FloatingAlert.swift
+      - Shared/Updater.swift
+      - Sender/RestMonitor.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${TANDEM_BUNDLE_ID}.Tests

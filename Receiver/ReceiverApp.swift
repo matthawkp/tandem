@@ -112,6 +112,12 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.object(forKey: "autoControl") as? Bool ?? active?.noInput ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "autoControl") }
     }
+    /// This Mac may go to sleep while a Mac is connected, once neither is being used. Off until
+    /// chosen: asleep, it can't be reached over the cable, and has to be woken by hand.
+    private var sleepsWhileConnected: Bool {
+        get { UserDefaults.standard.bool(forKey: "sleepsWhileConnected") }
+        set { UserDefaults.standard.set(newValue, forKey: "sleepsWhileConnected") }
+    }
     /// In case a Mac that's been shown never sends a picture.
     private var pictureCheck: DispatchWorkItem?
     private var sleepAssertion: IOPMAssertionID = 0
@@ -294,7 +300,10 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         if options.windowedSize == nil { camera.start(name: name) }
         sound.start()
         MonitorMode.refresh { [weak self] in self?.sendSettings() }
-        backups.refresh { [weak self] in self?.sendSettings() }
+        backups.refresh { [weak self] in
+            self?.updateSleep()
+            self?.sendSettings()
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             // Once it has settled: a change comes as several notices, and so does waking.
@@ -326,6 +335,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 channel.send(.power, Data([Wire.Power.wake.rawValue]))
             }
         }
+        updater.onChange = { [weak self] in self?.updateChanged($0) }
+        updater.start()
     }
 
     /// The size of picture to ask for. At the default "looks like" setting the window's backing
@@ -430,12 +441,31 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
             sleepItem.submenu = sub
             sleepItem.toolTip = "Until then this \(Machine.kind) stays awake, ready for your \(peerKind). Asleep, it can't be reached over the cable, so wake it with its power button."
             menu.addItem(sleepItem)
+            let rests = toggle("Sleep While Connected", sleepsWhileConnected, #selector(toggleSleepsWhileConnected))
+            rests.toolTip = "Lets this \(Machine.kind) sleep as set in its own System Settings when neither Mac is being used, while your \(peerKind) stays on. "
+                + "It stays awake while an app on your \(peerKind) keeps the screen on, such as for a video. "
+                + (backups.isSharing
+                    ? "Only its screen, though, while it's sharing a backup folder for Time Machine."
+                    : "Press a key here to wake it; your \(peerKind) can't.")
+            menu.addItem(rests)
         }
         let auto = toggle("Share Keyboard and Mouse Automatically", autoControl, #selector(toggleAutoControl))
         auto.toolTip = "Hands this \(Machine.kind)'s keyboard and mouse to your \(peerKind) as soon as it connects, without clicking first. On to begin with for a Mac that has none of its own. Press and release Control-Option ⌃⌥ to bring them back."
         menu.addItem(auto)
         if options.windowedSize == nil { addBackupItems(to: menu) }
         menu.addItem(.separator())
+        if Updater.isSupported {
+            let (title, ready) = updater.menuTitle
+            let update = item(title, #selector(updateTandem))
+            // Not while macOS asks for a password on this screen.
+            update.isEnabled = ready && !backups.busy
+            update.toolTip = "For Tandem on this \(Machine.kind). It closes and opens again to update, so the picture goes for a few seconds."
+            menu.addItem(update)
+            let automatic = toggle("Check for Updates Automatically", Updater.isAutomatic, #selector(toggleAutomaticUpdates))
+            automatic.toolTip = "Asks GitHub once a day. Tandem never installs one until you choose it, and otherwise never uses the internet."
+            menu.addItem(automatic)
+            menu.addItem(.separator())
+        }
         // Opens a window here, so it's only useful at this Mac.
         let permissions = item("Permissions…", #selector(showPermissions))
         permissions.identifier = RemoteMenu.local
@@ -532,6 +562,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         hud.show("Type this \(Machine.kind)'s password to share a backup folder", "macOS asks for it on this screen.")
         backups.turnOn { [weak self, weak asker] shared in
             guard let self else { return }
+            self.updateSleep()
             self.sendSettings()
             if !shared && self.backups.needsFileSharing {
                 // Turned on by hand, then picked up by the refresh when Tandem comes back.
@@ -556,7 +587,10 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     @objc private func stopSharingBackups() {
         input.release(quietly: true)
         hud.show("Type this \(Machine.kind)'s password to stop sharing the backup folder", "macOS asks for it on this screen.")
-        backups.turnOff { [weak self] in self?.sendSettings() }
+        backups.turnOff { [weak self] in
+            self?.updateSleep()
+            self?.sendSettings()
+        }
         sendSettings()
     }
 
@@ -587,6 +621,13 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         disconnectedSleep?.minutes = item.tag
     }
 
+    @objc private func toggleSleepsWhileConnected() {
+        sleepsWhileConnected.toggle()
+        sources.forEach(askForRest)
+        updateSleep()
+        sendSettings()
+    }
+
     @objc private func toggleLoginItem() {
         LoginItem.setEnabled(!LoginItem.isEnabled)
     }
@@ -598,6 +639,39 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     @objc private func toggleAutoControl() {
         autoControl.toggle()
         input.autoEngage = autoControl
+        sendSettings()
+    }
+
+    // MARK: Updates
+
+    private let updater = Updater()
+
+    @objc private func updateTandem() {
+        if case .available = updater.state { updater.install() } else { updater.check(byHand: true) }
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        Updater.isAutomatic.toggle()
+        if Updater.isAutomatic { updater.check(byHand: false) }
+        sendSettings()
+    }
+
+    /// Over the picture, which an alert would be in the way of; and the menu it was chosen from may
+    /// be the other Mac's.
+    private func updateChanged(_ state: Updater.State) {
+        switch state {
+        case .available(let release):
+            hud.show("Tandem \(release.version) is available for this \(Machine.kind)", "Choose Update to \(release.version) in this \(Machine.kind)'s Tandem settings.")
+        case .upToDate where updater.askedByHand:
+            hud.show("Tandem is up to date on this \(Machine.kind)", "\(Updater.current?.description ?? "This") is the newest version.")
+        case .downloading(let release, percent: 0):
+            hud.show("Updating to Tandem \(release.version)…", "The picture goes for a few seconds, then comes back.")
+        case .failed(let problem) where updater.askedByHand:
+            hud.show("Tandem wasn't updated on this \(Machine.kind)", problem)
+        default: break
+        }
+        // The percentages would be a lot of menus.
+        if case .downloading(_, let percent) = state, percent % 20 != 0 { return }
         sendSettings()
     }
 
@@ -856,6 +930,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 source.canSwap = features.contains(.swap)
                 source.takesBackups = features.contains(.backups)
                 source.noInput = features.contains(.noInput)
+                source.tellsRest = features.contains(.rest)
+                if self.sleepsWhileConnected { self.askForRest(source) }
                 if self.active === source {
                     self.input.autoEngage = self.autoControl
                     self.input.engageIfReady()
@@ -885,6 +961,9 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
                 log("\(self.peerKind) asked to swap roles, extending this Mac")
                 Role.switchTo(.extend)
             }
+        case .rest:
+            guard let rest = body.first.flatMap(Wire.Rest.init) else { return }
+            DispatchQueue.main.async { self.rested(rest, source) }
         case .inputState:
             guard let state = body.first.flatMap(Wire.InputState.init) else { return }
             DispatchQueue.main.async {
@@ -1109,6 +1188,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         lastStatus = text
         streaming = false
         peek.pictureStopped()
+        // Otherwise the screen stays on, to show it.
+        if sleepsWhileConnected { updateSleep() }
         input.available = false
         cursorOverlay.isActive = false
         setCursorHidden(false)
@@ -1122,12 +1203,11 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         log("\(peerKind) power: \(power)")
         switch power {
         case .sleep:
-            setAsleepWithMac(true)
             streaming = false
+            setAsleepWithMac(true)
             peek.pictureStopped()
             input.available = false
             cursorOverlay.isActive = false
-            releaseDisplayAssertion()
             setCursorHidden(false)
             splash.show(.asleep)
             let pmset = Process()
@@ -1161,6 +1241,45 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
     private func setAsleepWithMac(_ asleep: Bool) {
         asleepWithMac = asleep
         updateDisconnectedSleep()
+        updateSleep()
+    }
+
+    // MARK: Sleeping while a Mac is connected
+
+    private func askForRest(_ source: Source) {
+        guard source.tellsRest else { return }
+        source.rest = .inUse
+        source.channel.send(.rest, Data([sleepsWhileConnected ? 1 : 0]))
+    }
+
+    /// A Mac said whether it needs this screen.
+    private func rested(_ rest: Wire.Rest, _ source: Source) {
+        let before = source.rest
+        source.rest = rest
+        guard active === source, sleepsWhileConnected, streaming, rest != before else { return }
+        log("\(source.name) is \(rest == .idle ? "idle, so this Mac may sleep" : rest == .showing ? "keeping the screen on" : "in use")")
+        let screenAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        // In use again: its display comes on. Or no longer: macOS's countdown to sleep starts now,
+        // rather than from when this Mac's own keyboard was last touched, perhaps hours ago.
+        if rest == .inUse ? screenAsleep : rest == .idle && !screenAsleep {
+            IOPMAssertionDeclareUserActivity("Tandem: the other Mac is in use" as CFString, kIOPMUserActiveLocal, &activityAssertion)
+        }
+        updateSleep()
+    }
+
+    /// Keeps this Mac's screen on while it shows a picture, and this Mac awake, unless it may
+    /// sleep and the Mac shown has no need of it (or has turned its own screens off).
+    private func updateSleep() {
+        let mayRest = sleepsWhileConnected
+            && (streaming ? active.map { $0.tellsRest && $0.rest == .idle } ?? false : asleepWithMac)
+        // Time Machine has to be able to reach the backup folder: only the screen sleeps then.
+        disconnectedSleep?.letsSleep = mayRest && !backups.isSharing
+        sound.restsWhenQuiet = sleepsWhileConnected
+        guard streaming, !mayRest else { return releaseDisplayAssertion() }
+        guard sleepAssertion == 0 else { return }
+        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                    "Tandem is showing the other Mac's display" as CFString, &sleepAssertion)
     }
 
     /// The sleep countdown only runs while no Mac is connected, and not while the other Mac is
@@ -1175,17 +1294,16 @@ final class ReceiverApp: NSObject, NSApplicationDelegate {
         cursorOverlay.isActive = true
         input.available = !rolePrompt.isShowing
         if hidesCursor { setCursorHidden(true) }
-        guard sleepAssertion == 0 else { return }
-        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "Tandem is showing the other Mac's display" as CFString, &sleepAssertion)
+        // Woken by hand from sleep of its own, before the other Mac connected again.
+        if asleepWithMac && CGDisplayIsAsleep(CGMainDisplayID()) == 0 { return setAsleepWithMac(false) }
+        updateSleep()
     }
 
     private func stoppedStreaming() {
         peek.pictureStopped()
         input.available = false
         cursorOverlay.isActive = false
-        releaseDisplayAssertion()
+        updateSleep()
         renderer.clear()
         splash.show(asleepWithMac ? .asleep : .disconnected(lastStatus))
         setCursorHidden(false)

@@ -1,6 +1,7 @@
 import AppKit
 
 // One app for both Macs. Which half runs depends on the role chosen on first launch.
+Updater.finishIfAsked(CommandLine.arguments)
 CrashGuard.install()
 let app = NSApplication.shared
 let role = Role.fromArguments(CommandLine.arguments) ?? Role.saved ?? Role.migrated

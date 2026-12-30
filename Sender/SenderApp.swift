@@ -33,6 +33,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.timeMachine.offer(share, from: self.controller.peerKind)
         }
+        updater.onChange = { [weak self] in self?.updateChanged($0) }
         controller.updateInputTuning()
         controller.start()
         refresh()
@@ -52,6 +53,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if controller.needsPermission {
             showWelcome()
         }
+        updater.start()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -260,6 +262,15 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.refreshReceiverSettings()
 
         menu.addItem(.separator())
+        if Updater.isSupported {
+            let (title, ready) = updater.menuTitle
+            let update = item(title, #selector(updateTandem))
+            update.isEnabled = ready
+            menu.addItem(update)
+            let automatic = toggle("Check for Updates Automatically", Updater.isAutomatic, #selector(toggleAutomaticUpdates))
+            automatic.toolTip = "Asks GitHub once a day. Tandem never installs one until you choose it, and otherwise never uses the internet."
+            menu.addItem(automatic)
+        }
         menu.addItem(item("About Tandem", #selector(about)))
         menu.addItem(item("Quit Tandem", #selector(NSApplication.terminate(_:)), key: "q"))
     }
@@ -631,6 +642,53 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func reconnect() {
         controller.reconnect()
+    }
+
+    // MARK: Updates
+
+    private let updater = Updater()
+    private let updatePrompt = FloatingAlert()
+
+    @objc private func updateTandem() {
+        if case .available(let release) = updater.state { offer(release) } else { updater.check(byHand: true) }
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        Updater.isAutomatic.toggle()
+        if Updater.isAutomatic { updater.check(byHand: false) }
+    }
+
+    /// Answers a check made from the menu. One made by itself only changes the menu.
+    private func updateChanged(_ state: Updater.State) {
+        guard updater.askedByHand else { return }
+        switch state {
+        case .available(let release): offer(release)
+        case .upToDate: say("Tandem is up to date", "\(Updater.current?.description ?? "This") is the newest version.")
+        case .failed(let problem): say("Tandem wasn't updated", problem)
+        default: break
+        }
+    }
+
+    private func offer(_ release: Release) {
+        let alert = NSAlert()
+        alert.messageText = "Tandem \(release.version) is available"
+        alert.informativeText = "This \(Machine.kind) has \(Updater.current?.description ?? "an older version"). Tandem closes and opens again to update, "
+            + "so the \(controller.peerKind)'s picture goes for a few seconds. Update Tandem on the \(controller.peerKind) too."
+        alert.addButton(withTitle: "Update")
+        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: "What's New")
+        updatePrompt.show(alert) { [weak self] button in
+            if button == 0 { self?.updater.install() }
+            if button == 2 { NSWorkspace.shared.open(release.page) }
+        }
+    }
+
+    private func say(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        updatePrompt.show(alert) { _ in }
     }
 
     @objc private func about() {
