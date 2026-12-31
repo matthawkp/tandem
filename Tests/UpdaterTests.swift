@@ -58,24 +58,3 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNotNil(Updater.cannotReplace(URL(fileURLWithPath: "/System/Applications/Calculator.app")))
     }
 }
-
-final class RestTests: XCTestCase {
-    func testWhenTheDisplayMayRest() {
-        XCTAssertEqual(RestMonitor.state(heldAgo: nil, touchedAgo: 5), .inUse)
-        XCTAssertEqual(RestMonitor.state(heldAgo: 0, touchedAgo: 5), .inUse)
-        XCTAssertEqual(RestMonitor.state(heldAgo: 0, touchedAgo: 600), .showing)
-        XCTAssertEqual(RestMonitor.state(heldAgo: 10, touchedAgo: 600), .showing)
-        XCTAssertEqual(RestMonitor.state(heldAgo: 20, touchedAgo: 600), .idle)
-        XCTAssertEqual(RestMonitor.state(heldAgo: nil, touchedAgo: 600), .idle)
-    }
-
-    func testOnlyAnotherAppsDisplayAssertionCounts() {
-        func held(_ type: String, _ level: Int = 255) -> [[String: Any]] { [["AssertType": type, "AssertLevel": level]] }
-        XCTAssertTrue(RestMonitor.isDisplayHeld([7: held("PreventUserIdleDisplaySleep")], except: 1))
-        XCTAssertTrue(RestMonitor.isDisplayHeld([7: held("NoDisplaySleepAssertion")], except: 1))
-        XCTAssertFalse(RestMonitor.isDisplayHeld([1: held("PreventUserIdleDisplaySleep")], except: 1))
-        XCTAssertFalse(RestMonitor.isDisplayHeld([7: held("PreventUserIdleDisplaySleep", 0)], except: 1))
-        XCTAssertFalse(RestMonitor.isDisplayHeld([7: held("PreventUserIdleSystemSleep"), 8: held("UserIsActive")], except: 1))
-        XCTAssertFalse(RestMonitor.isDisplayHeld([:], except: 1))
-    }
-}

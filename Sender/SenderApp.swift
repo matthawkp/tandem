@@ -19,6 +19,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var titleItem: NSMenuItem?
     private var detailItem: NSMenuItem?
     private var statsItem: NSMenuItem?
+    private var soundItem: NSMenuItem?
     private var brightnessSlider: NSSlider?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -71,6 +72,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             titleItem?.attributedTitle = title()
             detailItem?.attributedTitle = detail()
             statsItem?.attributedTitle = stats()
+            soundItem?.title = soundTitle
             if let slider = brightnessSlider, let value = controller.receiverBrightness, !slider.isHighlighted {
                 slider.floatValue = value
             }
@@ -234,7 +236,7 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(toggle("Sleep \(peer) with \(this)", prefs.sleepsReceiver, #selector(toggleSleep)))
         menu.addItem(toggle("Wake \(peer) with \(this)", prefs.wakesReceiver, #selector(toggleWake)))
-        let soundItem = toggle("Play Sound on \(controller.sound.remoteOutputName ?? peer)", SoundSender.isWanted, #selector(toggleSound))
+        let soundItem = toggle(soundTitle, SoundSender.isWanted, #selector(toggleSound))
         if SoundSender.isWanted && !SoundDriver.isReady {
             soundItem.state = .mixed
             soundItem.toolTip = "Tandem Speakers aren't installed: choose this to install them."
@@ -243,9 +245,12 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 + "The first time, the Installer adds Tandem Speakers to this \(this), asking for this \(this)’s user name and password."
         }
         menu.addItem(soundItem)
+        self.soundItem = soundItem
         if SoundSender.isWanted && SoundDriver.needsUpdate {
             let update = item("Update Tandem Speakers…", #selector(updateSpeakers))
-            update.toolTip = "This Tandem comes with newer Tandem Speakers, with one volume for both Macs. "
+            let news = AudioDevices.device(uid: SoundDriver.outputUID).map(SoundDriver.followsDisplay) == true
+                ? "whose name in macOS’s Sound menu keeps up with the \(peer)’s output" : "with one volume for both Macs"
+            update.toolTip = "This Tandem comes with newer Tandem Speakers, \(news). "
                 + "The Installer asks for this \(this)’s user name and password. Until then, sound plays as before."
             menu.addItem(update)
         }
@@ -274,6 +279,9 @@ final class SenderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("About Tandem", #selector(about)))
         menu.addItem(item("Quit Tandem", #selector(NSApplication.terminate(_:)), key: "q"))
     }
+
+    /// Names the output the sound comes out of there, which can change while the menu is open.
+    private var soundTitle: String { "Play Sound on \(controller.sound.remoteOutputName ?? controller.peerKind)" }
 
     private func title() -> NSAttributedString {
         let name = controller.receiverName ?? "Tandem"

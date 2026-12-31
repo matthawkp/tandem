@@ -19,9 +19,6 @@ final class Source {
     var takesBackups = false
     /// It has no keyboard or mouse of its own.
     var noInput = false
-    /// It says whether it needs this screen, when asked; until it has, it does.
-    var tellsRest = false
-    var rest = Wire.Rest.inUse
     var inputState: Wire.InputState = .off
     var display: DisplayState?
     var cursorShape: CursorShape?

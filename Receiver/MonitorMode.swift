@@ -46,6 +46,21 @@ enum MonitorMode {
         }
     }
 
+    static var screenIsAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
+    /// Turns this Mac's screens off.
+    static func sleepScreens() { pmset("displaysleepnow") }
+
+    /// Puts this whole Mac to sleep, whatever any app has asked macOS for.
+    static func sleepNow() { pmset("sleepnow") }
+
+    private static func pmset(_ command: String) {
+        let pmset = Process()
+        pmset.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        pmset.arguments = [command]
+        do { try pmset.run() } catch { log("couldn't run pmset \(command): \(error.localizedDescription)") }
+    }
+
     /// Automatic login is set in Users & Groups, and needs FileVault off.
     static func openAutomaticLoginSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension")!)
@@ -69,35 +84,19 @@ final class DisconnectedSleep {
         didSet { if oldValue && !paused { since = Date() } }
     }
 
-    /// This Mac may sleep now, by macOS's own settings: its other Mac doesn't need it.
-    var letsSleep = false {
-        didSet { if letsSleep != oldValue { letsSleep ? release() : hold() } }
-    }
-
     private var since = Date()
     private var assertion: IOPMAssertionID = 0
     private var timer: Timer?
 
     init() {
-        hold()
+        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                    "Tandem is ready for the other Mac" as CFString, &assertion)
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.check() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.since = Date()
         }
-    }
-
-    private func hold() {
-        guard assertion == 0 else { return }
-        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    "Tandem is ready for the other Mac" as CFString, &assertion)
-    }
-
-    private func release() {
-        guard assertion != 0 else { return }
-        IOPMAssertionRelease(assertion)
-        assertion = 0
     }
 
     private func check() {
@@ -107,9 +106,6 @@ final class DisconnectedSleep {
         guard min(Date().timeIntervalSince(since), untouched) >= Double(minutes * 60) else { return }
         log("no Mac connected for \(minutes) min, sleeping")
         since = Date()
-        let pmset = Process()
-        pmset.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        pmset.arguments = ["sleepnow"]
-        try? pmset.run()
+        MonitorMode.sleepNow()
     }
 }

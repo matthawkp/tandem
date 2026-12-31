@@ -50,10 +50,13 @@ Described for the common case, a MacBook extending onto an iMac.
 - **Sleeps and wakes together, like a monitor.** Only the iMac's screen sleeps: a sleeping iMac
   drops off the Thunderbolt link and couldn't be woken over it. Both Macs can open Tandem at login,
   and the iMac can start up after a power cut.
-- **Or lets the iMac sleep on its own.** For a Mac that's always on, a Mac mini say, turn on **Sleep
-  While Connected** in the iMac's settings: with nobody using either Mac, the iMac sleeps as set
-  in its own System Settings. It stays awake while you use the other Mac, or while an app there
-  keeps the screen on, as for a video. Press a key on the iMac to wake it.
+- **Or lets the whole iMac sleep.** For a Mac that's always on, a Mac mini say, turn on **Sleep
+  While Connected** in the iMac's settings. When the Mac mini turns its display off, the iMac's
+  screen goes off with it, and 45 seconds later the iMac goes to sleep. When that is, is up to the
+  Mac mini alone: **Turn display off when inactive** in its Lock Screen settings, which waits for
+  videos and calls as usual. Press a key on the iMac to wake them both. The iMac stays awake while
+  it shares a backup folder, copies files, plays sound or lends its camera, or while another app on
+  it has asked macOS to; `~/Library/Logs/Tandem.log` there says which.
 - **Updates itself, when you say so.** **Check for Updates…** in either Mac's menu finds a newer
   Tandem and installs it on that Mac, with nobody needing to be at it. The new version must be
   signed by the same developer and notarised by Apple, and if it doesn't start, the last one is
@@ -99,6 +102,9 @@ For a Mac mini or other Mac that only ever shows on the iMac:
   display is off** and **Start up automatically after a power failure**. A sleeping Mac can't be
   reached over the cable. An app or `caffeinate -d` that keeps its *display* on isn't needed, and
   keeps the iMac awake too.
+- To let the iMac sleep when nobody is using it, turn on **Sleep While Connected** in the iMac's
+  settings, leave **Sleep iMac with Mac mini** on in Tandem's menu, and set **Turn display off when
+  inactive** on the Mac mini to anything but Never.
 - Leave **Open at Login** on in Tandem's menu on both Macs.
 - Tandem starts once you've logged in. With FileVault on, someone has to type the password after a
   restart first: turn on Remote Login or Screen Sharing, or keep a screen to hand.

@@ -69,6 +69,11 @@ final class SenderController: @unchecked Sendable {
         onFrame: { [weak self] buffer in self?.frameArrived(buffer) },
         onStop: { [weak self] error in DispatchQueue.main.async { self?.captureStopped(error) } })
     private var restartWork: DispatchWorkItem?
+    /// Another go at making the display, or at capturing it, and how many there have been.
+    private var screenRetry: DispatchWorkItem?
+    private var screenTries = 0
+    private var captureRetry: DispatchWorkItem?
+    private var captureTries = 0
     /// Draws the pointer on the receiver, when it can.
     private var cursorTracker: CursorTracker?
     private var receiverDrawsCursor = false
@@ -87,6 +92,10 @@ final class SenderController: @unchecked Sendable {
     private var askedForScreenRecording = false
     /// The iMac said it was going to sleep, so its disappearance isn't a pulled cable.
     private var receiverAsleep = false
+    /// The iMac's own screen is on, as far as it has said, so someone may be waiting at it.
+    private var receiverScreenIsOn = false
+    /// Keeps the display, and the windows on it, while there's no connection: through this Mac's
+    /// sleep, or while its screens are off, when macOS wouldn't make another.
     private var holdScreen = false
     private var screensOff = false
     private var activityAssertion: IOPMAssertionID = 0
@@ -104,7 +113,6 @@ final class SenderController: @unchecked Sendable {
     /// This Mac's sound, played on the display Mac.
     let sound = SoundSender()
     private let fileReceiver = FileReceiver()
-    private let restMonitor = RestMonitor()
     /// ⌃⌥1, ⌃⌥2, ⌃⌥← and ⌃⌥→, while the display Mac has more than one Mac connected.
     private let switchKeys = SwitchHotKeys()
     /// The Macs the display Mac has connected, and which it shows. Nil from a display Mac with
@@ -182,6 +190,7 @@ final class SenderController: @unchecked Sendable {
         remotePeek.sendInput = { [weak self] input in self?.channel?.send(.input, input.encoded()) }
         remotePeek.displayID = { [weak self] in self?.screen?.displayID }
         switchKeys.onPress = { [weak self] request, number in self?.show(request, number) }
+        sound.onChange = { [weak self] in self?.onChange?() }
         fileReceiver.folder = { Self.folder(at: $0) }
         fileReceiver.onSaved = { Self.placeOnDesktop($0, at: $1) }
         startStatsTimer()
@@ -216,7 +225,11 @@ final class SenderController: @unchecked Sendable {
     func pause(reason: String = "Paused on your \(Machine.kind). Choose Resume Tandem in the Tandem menu to continue.") {
         paused = true
         setStatus("Paused")
-        guard let channel else { return }
+        guard let channel else {
+            holdScreen = false
+            screen = nil
+            return
+        }
         // No more frames: one after the reason would bring the picture back over it.
         setSending(false)
         // Let the iMac show why it went dark before hanging up.
@@ -358,7 +371,9 @@ final class SenderController: @unchecked Sendable {
                     } else if power == .wake {
                         // Someone touched the iMac while this Mac's screens were off.
                         log("\(self.peerKind) woken by hand, waking this Mac")
+                        self.receiverScreenIsOn = true
                         self.wakeDisplay("Tandem: the other Mac's keyboard or mouse was used")
+                        if self.screen == nil { self.makeScreen(afresh: true) } else if self.noticeScreensOn() { self.startCapture() }
                     }
                 }
             case .swap:
@@ -404,17 +419,6 @@ final class SenderController: @unchecked Sendable {
                 DispatchQueue.main.async {
                     guard self.channel === channel else { return }
                     self.lineupChanged(lineup)
-                }
-            case .rest:
-                let asked = body.first == 1
-                DispatchQueue.main.async {
-                    guard self.channel === channel else { return }
-                    log("\(self.peerKind) \(asked ? "may sleep while this Mac is idle" : "stays awake while connected")")
-                    self.restMonitor.onChange = { [weak self, weak channel] rest in
-                        guard let self, let channel, self.channel === channel else { return }
-                        channel.send(.rest, Data([rest.rawValue]))
-                    }
-                    self.restMonitor.setEnabled(asked)
                 }
             case .frame, .status, .ping, .display, .probe, .inputState, .cameraFrame, .about, .cursor, .cursorShape,
                  .settingsChoice, .features, .show, .sound, .soundState:
@@ -528,12 +532,13 @@ final class SenderController: @unchecked Sendable {
         log("receiver \(hello.name): \(hello.width)x\(hello.height), \(Int(hello.mmWide))x\(Int(hello.mmHigh)) mm, capabilities \(hello.capabilities.rawValue)")
         self.hello = hello
         receiverAsleep = false
+        receiverScreenIsOn = !hello.screenIsAsleep
         receiverName = hello.name
         peer = Peer(name: hello.name, kind: hello.kind)
         Peer.last = peer
         channel.send(.about, Peer.this.encoded())
         // This Mac can always be a display, which only needs macOS 12.
-        var capabilities: Wire.Capabilities = [.files, .swap, .backups, .rest]
+        var capabilities: Wire.Capabilities = [.files, .swap, .backups]
         if OwnInput.isMissing(kind: Machine.kind, devices: OwnInput.devices()) {
             log("this Mac has no keyboard or mouse of its own")
             capabilities.insert(.noInput)
@@ -588,13 +593,7 @@ final class SenderController: @unchecked Sendable {
             if let screen, screen.matches(hello) {
                 log("keeping virtual display \(screen.displayID)")
             } else {
-                self.screen = nil
-                guard let screen = VirtualScreen(hello: hello) else {
-                    log("couldn't create the virtual display for \(hello.name)")
-                    setStatus("Couldn't create the virtual display")
-                    return
-                }
-                self.screen = screen
+                screen = nil
             }
         }
         holdScreen = false
@@ -614,28 +613,76 @@ final class SenderController: @unchecked Sendable {
             lastFrameSent = nil
         }
         startDisplaySync()
-        guard isShown else { return wentOutOfView() }
-        startCursor(hello, on: channel)
-
         if options.synthetic {
+            guard isShown else { return wentOutOfView() }
+            startCursor(hello, on: channel)
             startSynthetic(hello)
             isStreaming = true
-            setStatus("Streaming test pattern")
-        } else {
-            setStatus("Connecting…")
-            // Wake this Mac's display on connect, as plugging in a monitor does. Not while the
-            // display Mac's own screen is asleep: a sleeping iMac wakes for a moment now and then
-            // (Power Nap) and connects, and nobody is there. Its .wake message comes if its screen
-            // turns on.
-            if !hello.screenIsAsleep { wakeDisplay("Tandem: display connected") }
-            startCapture()
+            return setStatus("Streaming test pattern")
         }
+        setStatus("Connecting…")
+        // Wake this Mac's display on connect, as plugging in a monitor does, and before making the
+        // extra one, which macOS won't while its screens are asleep. Not while the display Mac's
+        // own screen is asleep: a sleeping iMac wakes for a moment now and then (Power Nap) and
+        // connects, and nobody is there. Its .wake message comes if its screen turns on.
+        if isShown, receiverScreenIsOn { wakeDisplay("Tandem: display connected") }
+        if !isShown { wentOutOfView() }
+        // Even while another Mac is shown, for windows to stay put on.
+        makeScreen(afresh: true)
+    }
+
+    /// Makes the display that the display Mac shows, unless it's there already, and starts its
+    /// picture. macOS makes none while this Mac's screens are asleep, and a Mac just woken takes a
+    /// moment: so it's tried again until it works, and straight away once the screens are on.
+    /// `afresh`: something has changed, so what went before doesn't count.
+    private func makeScreen(afresh: Bool = false) {
+        screenRetry?.cancel()
+        if afresh { screenTries = 0 }
+        // Without permission there's to be no display (see receiverSaidHello).
+        guard let hello, let channel, !options.synthetic, CGPreflightScreenCaptureAccess() else { return }
+        if screen == nil {
+            screen = VirtualScreen(hello: hello)
+            guard screen != nil else { return screenFailed(hello) }
+            if screenTries > 0 { log("the virtual display took \(screenTries + 1) tries") }
+        }
+        screenTries = 0
+        noticeScreensOn()
+        guard isShown else { return }
+        startCursor(hello, on: channel)
+        startCapture()
+    }
+
+    private func screenFailed(_ hello: Hello) {
+        screenTries += 1
+        if screenTries == 1 {
+            log("couldn't create the virtual display for \(hello.name)\(screensOff ? " while this Mac's screens are off" : ""), trying again")
+        } else if screenTries == 8, isShown {
+            // Longer than waking takes: say so there, rather than seem to hang.
+            setStatus("Couldn't create the virtual display")
+            tellReceiver("Your \(Machine.kind) can't make its extra display yet. It keeps trying.")
+        }
+        // In case they were only just going off, and missed being told to come on.
+        if screensOff, isShown, receiverScreenIsOn, screenTries <= 8 { wakeDisplay("Tandem: display connected") }
+        let retry = DispatchWorkItem { [weak self] in self?.makeScreen() }
+        screenRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + (screenTries < 30 ? 1 : 5), execute: retry)
+    }
+
+    /// macOS says when this Mac's screens come on (macDidWake), but the display can be there, and
+    /// on, before it does. True if they weren't known to be on until now.
+    @discardableResult
+    private func noticeScreensOn() -> Bool {
+        guard screensOff, !asleep, let screen,
+              CGDisplayIsAsleep(screen.displayID) == 0, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return false }
+        log("screens are on")
+        screensOff = false
+        setSending(true)
+        return true
     }
 
     private func disconnected(_ error: Error?) {
         log("disconnected\(error.map { ": \($0)" } ?? "")")
         sound.disconnected()
-        restMonitor.setEnabled(false)
         lineup = nil
         switchKeys.enabled = false
         remotePeek.available = false
@@ -655,8 +702,14 @@ final class SenderController: @unchecked Sendable {
         displayTimer = nil
         sentDisplay = nil
         restartWork?.cancel()
+        screenRetry?.cancel()
+        screenTries = 0
+        captureRetry?.cancel()
+        captureTries = 0
         let capture = self.capture
         Task { await capture.stop() }
+        if screensOff, screen != nil { holdScreen = true }
+        if paused { holdScreen = false }
         if !holdScreen { screen = nil }
         encodeQueue.sync {
             syntheticTimer?.cancel()
@@ -673,7 +726,7 @@ final class SenderController: @unchecked Sendable {
         }
         if paused { return setStatus(status) }
         if receiverAsleep {
-            setStatus("\(peerKind) is asleep. Press its power button to wake it.")
+            setStatus("\(peerKind) is asleep. Press a key on it to wake it.")
         } else {
             setStatus(options.host == nil ? "Looking for your \(peerKind)…" : "Reconnecting…")
         }
@@ -744,6 +797,8 @@ final class SenderController: @unchecked Sendable {
         guard hello != nil else { return }
         displayTicks += 1
         if force || displayTicks % 5 == 0 { syncInputState() }
+        // Someone is at the display Mac: not left waiting if macOS never says the screens are on.
+        if displayTicks % 20 == 0, receiverScreenIsOn, noticeScreensOn() { startCapture() }
         if prefs.matchesColor && (colorMatrix == nil || displayTicks % 5 == 0) {
             colorMatrix = MacBookPanel.colorMatrix()
         }
@@ -801,6 +856,7 @@ final class SenderController: @unchecked Sendable {
     private func macWillSleep(system: Bool) {
         log(system ? "going to sleep" : "screens turned off")
         screensOff = true
+        receiverScreenIsOn = false
         // Keep the virtual display through sleep, so windows are still on it afterwards.
         if system && screen != nil { holdScreen = true }
         if system {
@@ -821,7 +877,7 @@ final class SenderController: @unchecked Sendable {
         if screensOff && (!system || CGDisplayIsAsleep(CGMainDisplayID()) == 0) {
             screensOff = false
             setSending(true)
-            startCapture()
+            if screen == nil { makeScreen(afresh: true) } else { startCapture() }
         }
         if !system, asleep {
             // The screens are on, so it's awake, whichever of the two notices comes first.
@@ -834,10 +890,13 @@ final class SenderController: @unchecked Sendable {
             // Not one made since waking, when the screens came on first.
             asleep = false
             if channel == nil { connect() } else if connectedBeforeSleep { channel?.cancel() }
+        }
+        if holdScreen {
             // If the iMac doesn't come back, stop holding on to its display.
             dropScreenWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.holdScreen else { return }
+                // With the screens off again it stays, until they next come on.
+                guard let self, self.holdScreen, !self.screensOff else { return }
                 log("\(self.peerKind) didn't come back after wake, removing its display")
                 self.holdScreen = false
                 if self.hello == nil { self.screen = nil }
@@ -913,7 +972,7 @@ final class SenderController: @unchecked Sendable {
         } else {
             setStatus("Connecting…")
             wakeDisplay("Tandem: shown on display")
-            startCapture()
+            if screen == nil { makeScreen(afresh: true) } else { startCapture() }
         }
     }
 
@@ -955,6 +1014,7 @@ final class SenderController: @unchecked Sendable {
     private func startCapture() {
         // Capture fails while the screens are off; it restarts when they turn back on. Nor while
         // the display Mac shows another Mac.
+        captureRetry?.cancel()
         guard let screen, let hello, !screensOff, isShown else { return }
         if !CGPreflightScreenCaptureAccess() {
             needsPermission = true
@@ -975,18 +1035,34 @@ final class SenderController: @unchecked Sendable {
                 DispatchQueue.main.async {
                     // The link or the display may have gone while capture was starting.
                     guard self.hello != nil, self.screen?.displayID == displayID, self.isShown else { return }
+                    self.captureTries = 0
                     self.isStreaming = true
                     self.setStatus("Connected")
                 }
             } catch {
-                log("capture failed: \(error)")
-                DispatchQueue.main.async {
-                    guard !self.screensOff, self.hello != nil, self.screen?.displayID == displayID else { return }
-                    self.setStatus("Couldn't capture the display")
-                    self.tellReceiver("Your \(Machine.kind) couldn't capture the display: \(error.localizedDescription)")
-                }
+                DispatchQueue.main.async { self.captureFailed(error, of: displayID) }
             }
         }
+    }
+
+    private func captureFailed(_ error: Error, of displayID: CGDirectDisplayID) {
+        guard !screensOff, isShown, hello != nil, screen?.displayID == displayID else { return }
+        captureTries += 1
+        if captureTries < 4 || captureTries % 30 == 0 { log("capture failed: \(error)") }
+        // The first may only have been too soon after waking.
+        if captureTries > 1 {
+            setStatus("Couldn't capture the display")
+            tellReceiver("Your \(Machine.kind) couldn't capture the display: \(error.localizedDescription)")
+        }
+        guard (error as? SCStreamError)?.code != .userDeclined else { return }
+        if captureTries > 1, CGDisplayIsOnline(displayID) == 0 {
+            log("the virtual display has gone, making another")
+            screen = nil
+            return makeScreen(afresh: true)
+        }
+        let retry = DispatchWorkItem { [weak self] in self?.startCapture() }
+        captureRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + (captureTries < 10 ? 2 : 10), execute: retry)
     }
 
     private func captureStopped(_ error: Error) {

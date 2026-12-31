@@ -9,7 +9,10 @@ final class SplashView: NSView {
         case connected(String?)
         case disconnected(String?)
         case asleep
+        /// This screen has just come on, and the other Mac's picture is on its way.
+        case waking
     }
+    private(set) var state = State.waiting
 
     private let gradient = CAGradientLayer()
     private let icon = NSImageView()
@@ -106,7 +109,9 @@ final class SplashView: NSView {
         CATransaction.commit()
     }
 
-    func show(_ state: State) {
+    /// `atOnce`: without fading in, as for a screen that's off.
+    func show(_ state: State, atOnce: Bool = false) {
+        self.state = state
         let hint = "Connect the Thunderbolt cable and open Tandem on your \(peerKind)."
         switch state {
         case .waiting:
@@ -125,14 +130,18 @@ final class SplashView: NSView {
             headline.stringValue = "Your \(peerKind) is asleep"
             detail.stringValue = "This screen turned off with it, and comes back on when your \(peerKind) wakes."
             dot.layer?.backgroundColor = NSColor.systemIndigo.cgColor
+        case .waking:
+            headline.stringValue = "Waking your \(peerKind)…"
+            detail.stringValue = "The picture will be back in a moment."
+            dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
         }
-        setVisible(true)
+        setVisible(true, atOnce: atOnce)
     }
 
-    func setVisible(_ visible: Bool) {
+    func setVisible(_ visible: Bool, atOnce: Bool = false) {
         if visible { isHidden = false }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.35
+            context.duration = atOnce ? 0 : 0.35
             animator().alphaValue = visible ? 1 : 0
         }, completionHandler: {
             if !visible && self.alphaValue == 0 { self.isHidden = true }

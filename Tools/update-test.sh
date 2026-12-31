@@ -73,7 +73,21 @@ try() {  # what app version expected-version [sha]
 defaults write "$ID" role extend
 for key in hasLaunchedBefore askedForAccessibility; do defaults write "$ID" $key -bool YES; done
 for key in offersCamera brightnessKeysFollowPointer usesReceiverInput; do defaults write "$ID" $key -bool NO; done
-trap 'defaults delete "$ID" >/dev/null 2>&1; rm -rf ~/Library/Application\ Support/"$ID"' EXIT
+# These copies log as Tandem too, so your own Tandem's logs are set aside meanwhile. Renamed, not
+# copied, so one that's running goes on writing to its own.
+LOGS=~/Library/Logs
+for log in Tandem.log Tandem.previous.log; do
+  [[ ! -e $LOGS/$log || -e $LOGS/$log.kept ]] || mv "$LOGS/$log" "$LOGS/$log.kept"
+done
+restore() {
+  defaults delete "$ID" >/dev/null 2>&1
+  rm -rf ~/Library/Application\ Support/"$ID"
+  for log in Tandem.log Tandem.previous.log; do
+    rm -f "$LOGS/$log"
+    [[ ! -e $LOGS/$log.kept ]] || mv "$LOGS/$log.kept" "$LOGS/$log"
+  done
+}
+trap restore EXIT
 
 try "a newer version" "$W/parts/good/Tandem.app" 1.8b2 1.8b2
 try "one that doesn't start is put back" "$W/parts/bad/Tandem.app" 1.8b3 1.8b1

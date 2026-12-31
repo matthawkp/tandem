@@ -285,4 +285,9 @@ final class InputHUD: NSView {
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
+
+    func hideAtOnce() {
+        hideWork?.cancel()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0; animator().alphaValue = 0 }
+    }
 }

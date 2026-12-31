@@ -123,6 +123,8 @@ final class SoundSender {
 
     /// Display name of the display Mac's active output (e.g. "iMac Headphones"), when connected.
     var remoteOutputName: String? { target.flatMap { remoteState?.deviceName(peerKind: $0.peerKind) } }
+    /// That name may have changed. Main queue.
+    var onChange: (() -> Void)?
 
     init() {
         // Tandem Speakers left chosen or renamed by a Tandem that quit while connected.
@@ -216,6 +218,7 @@ final class SoundSender {
     private func applyRemoteState(_ state: SoundState) {
         let previous = remoteState?.output
         remoteState = state
+        if state.output != previous { onChange?() }
         guard let output = AudioDevices.device(uid: SoundDriver.outputUID) else { return }
         let name = state.deviceName(peerKind: target?.peerKind ?? "")
         if state.output != previous, let name { log("sound: display output is \(name)") }
@@ -262,13 +265,15 @@ final class SoundSender {
             syncedMuted = muted
             update.muted = muted
         }
-        if (update.volume != nil || update.muted != nil), let data = try? JSONEncoder().encode(update) {
-            channel.send(.soundState, data)
-        }
+        guard update.volume != nil || update.muted != nil else { return }
+        update.output = remote.output
+        if let data = try? JSONEncoder().encode(update) { channel.send(.soundState, data) }
     }
 
     private func resetDriverState() {
+        let hadName = remoteState?.output != nil
         remoteState = nil
+        if hadName { onChange?() }
         syncedVolume = nil
         syncedMuted = nil
         followsDisplay = false

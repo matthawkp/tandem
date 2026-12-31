@@ -12,6 +12,9 @@ final class CameraServer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     static var hasCamera: Bool { AVCaptureDevice.default(for: .video) != nil }
 
+    /// The other Mac has this camera on. Not on `queue`.
+    var isInUse: Bool { queue.sync { !clients.isEmpty } }
+
     func start(name: String) {
         guard CameraServer.hasCamera else { return log("camera: none found") }
         do {

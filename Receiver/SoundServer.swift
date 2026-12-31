@@ -25,19 +25,18 @@ final class SoundServer {
     private var lastState: SoundState?
     private var suppressEcho: (sender: ObjectIdentifier, remote: SoundState, output: String?, muted: Bool?, until: DispatchTime)?
     private var settle: DispatchWorkItem?
+    /// When this Mac's output last became another one: headphones plugged in, say.
+    private var switched: DispatchTime?
 
-    /// Stop the players' audio while nothing sounds, which otherwise keeps this Mac awake. The
-    /// start of the next sound may be lost, so only when this Mac may sleep. Main queue.
-    var restsWhenQuiet = false {
-        didSet {
-            guard restsWhenQuiet != oldValue else { return }
-            queue.async { [self, restsWhenQuiet] in
-                rests = restsWhenQuiet
-                players.values.forEach { $0.player.setRests(restsWhenQuiet) }
-            }
-        }
+    /// How long ago a Mac connected last played something that could be heard here, in seconds;
+    /// nil if none has. Not on this server's own queues.
+    func heardAgo() -> Double? {
+        guard let last = queue.sync(execute: { players.values.compactMap { $0.player.lastHeard }.max() }) else { return nil }
+        // Turned right down, or muted, it can't be.
+        let state = control.sync { AudioDevices.defaultOutput.map { AudioDevices.outputState(of: $0) } }
+        guard state?.muted != true, state?.volume != 0 else { return nil }
+        return Double(DispatchTime.now().uptimeNanoseconds - last.uptimeNanoseconds) / 1e9
     }
-    private var rests = false      // on `queue`
 
     func start() {
         do {
@@ -60,7 +59,6 @@ final class SoundServer {
         }
         let channel = MessageChannel(connection, queue: queue)
         let player = SoundPlayer()
-        player.setRests(rests)
         let id = ObjectIdentifier(channel)
         channel.onReady = { [weak self, weak channel] in
             guard let self, let channel, self.players[id] != nil else { return }
@@ -129,11 +127,20 @@ final class SoundServer {
         suppressEcho = nil
         settle?.cancel()
         settle = nil
+        switched = nil
     }
 
     private func applyRemote(_ remote: SoundState, from sender: ObjectIdentifier) {
         guard let device = AudioDevices.defaultOutput else { return }
         let before = AudioDevices.outputState(of: device)
+        let switchedAgo = switched.map { Double(DispatchTime.now().uptimeNanoseconds - $0.uptimeNanoseconds) / 1e9 }
+        guard remote.isMeant(for: before.output, switchedAgo: switchedAgo) else {
+            // Said at once what it is instead, so a key held down there carries on from that.
+            log("sound: the output has just changed to \(before.output ?? "another"), keeping its own volume")
+            lastState = before
+            broadcast(before)
+            return tellOnceSettled()
+        }
         suppressEcho = (sender, remote, before.output, before.muted, .now() + .milliseconds(300))
         if let volume = remote.volume { AudioDevices.setVolume(device, volume) }
         if let muted = remote.muted { AudioDevices.setMuted(device, muted) }
@@ -143,6 +150,10 @@ final class SoundServer {
         if changed { broadcast(state, excluding: sender) }
         // Changes made here meanwhile weren't told to the sender: once it stops, tell it where
         // things ended up. It ignores what it already has.
+        tellOnceSettled()
+    }
+
+    private func tellOnceSettled() {
         settle?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, let device = AudioDevices.defaultOutput else { return }
@@ -158,6 +169,7 @@ final class SoundServer {
         guard let device = AudioDevices.defaultOutput else { return }
         let state = AudioDevices.outputState(of: device)
         if let lastState, state.matches(lastState) { return }
+        if let lastState, state.output != lastState.output { switched = .now() }
         lastState = state
         let excluded = suppressEcho.flatMap { echo -> ObjectIdentifier? in
             guard DispatchTime.now() <= echo.until, echo.output == state.output else { return nil }
@@ -203,13 +215,15 @@ final class SoundPlayer {
     private var underruns = 0
     private var adjustments = 0
     private var stopped = false
-    private var rests = false
-    /// The engine is stopped, there having been nothing to hear for a while.
-    private var resting = false
-    private var lastHeard = DispatchTime.now()
-    private var quietTimer: Timer?         // main queue
-    private static let restAfter = 20.0
     private var lastReport = DispatchTime.now()
+    private var heard: DispatchTime?
+
+    /// When something other than silence last arrived.
+    var lastHeard: DispatchTime? {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return heard
+    }
 
     init() {
         ring = .allocate(capacity: Self.capacity * 2)
@@ -227,29 +241,15 @@ final class SoundPlayer {
         let count = Int(body.readLE(UInt32.self, at: 4))
         guard (8000...192_000).contains(rate), count == 2 else { return }
         let frames = (body.count - 8) / 8
+        // Not just zeros: muted sound has a sign, and some apps send faint noise as silence.
+        let isHeard = body.withUnsafeBytes { raw in
+            let samples = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
+            return (0..<frames * 2).contains { abs(samples[$0]) > 0.00001 }
+        }
         os_unfair_lock_lock(&lock)
         if stopped { return os_unfair_lock_unlock(&lock) }
+        if isHeard { heard = .now() }
         let starting = rate != sampleRate
-        var waking = false
-        if rests || resting {
-            // Not just zeros: muted sound has a sign, and some apps send faint noise as silence.
-            let heard = body.withUnsafeBytes { raw in
-                let samples = raw.baseAddress!.advanced(by: 8).assumingMemoryBound(to: Float.self)
-                return (0..<frames * 2).contains { abs(samples[$0]) > 0.00001 }
-            }
-            if heard {
-                lastHeard = .now()
-                waking = resting
-                resting = false
-            } else if resting {
-                return os_unfair_lock_unlock(&lock)
-            }
-        }
-        if waking {
-            // From here, not from what was left when it stopped.
-            read = written
-            playing = false
-        }
         if starting {
             sampleRate = rate
             written = 0
@@ -277,11 +277,7 @@ final class SoundPlayer {
             adjustments = 0
         }
         os_unfair_lock_unlock(&lock)
-        if starting {
-            start(rate: rate)
-        } else if waking {
-            DispatchQueue.main.async { self.startEngine() }
-        }
+        if starting { start(rate: rate) }
         if report {
             log("sound: last minute \(stats.0) gaps (pauses or underruns), \(stats.1) frames nudged, \(stats.2 * 1000 / rate) ms buffered")
         }
@@ -312,35 +308,7 @@ final class SoundPlayer {
         }
     }
 
-    /// Whether to stop the audio while there's nothing to hear.
-    func setRests(_ on: Bool) {
-        os_unfair_lock_lock(&lock)
-        rests = on
-        lastHeard = .now()
-        os_unfair_lock_unlock(&lock)
-        DispatchQueue.main.async { [self] in
-            quietTimer?.invalidate()
-            quietTimer = on ? Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.restIfQuiet() } : nil
-        }
-    }
-
-    private func restIfQuiet() {
-        guard engine.isRunning else { return }
-        os_unfair_lock_lock(&lock)
-        let quiet = Double(DispatchTime.now().uptimeNanoseconds - lastHeard.uptimeNanoseconds) / 1e9
-        let rest = rests && !resting && !stopped && quiet > Self.restAfter
-        if rest { resting = true }
-        os_unfair_lock_unlock(&lock)
-        guard rest else { return }
-        log("sound: quiet for \(Int(quiet)) s, resting")
-        engine.stop()
-    }
-
     private func startEngine() {
-        os_unfair_lock_lock(&lock)
-        let wanted = !resting && !stopped
-        os_unfair_lock_unlock(&lock)
-        guard wanted else { return }
         engine.prepare()
         do {
             try engine.start()
@@ -357,8 +325,6 @@ final class SoundPlayer {
         DispatchQueue.main.async { [self] in
             if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
             configObserver = nil
-            quietTimer?.invalidate()
-            quietTimer = nil
             engine.stop()
         }
     }

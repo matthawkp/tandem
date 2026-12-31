@@ -106,10 +106,7 @@ enum Wire {
         case sound = 26
         /// Over the sound connection (both ways): a `SoundState` as JSON. Older versions ignore it.
         case soundState = 27
-        /// From the display Mac, to a Mac that says it takes it (`Capabilities.rest`): one byte, 1 if
-        /// it may sleep while that Mac stays on, and so wants to know when not to. From the
-        /// extending Mac, while so asked: one byte, a `Rest`, at once and on each change.
-        case rest = 28
+        // 28 was used by the test version 1.8b1 (`rest`).
     }
 
     /// Bumped whenever the two apps stop understanding each other.
@@ -150,8 +147,7 @@ enum Wire {
         static let sound = Capabilities(rawValue: 1024)
         /// From the extending Mac: it has no keyboard or mouse of its own.
         static let noInput = Capabilities(rawValue: 2048)
-        /// From the extending Mac: says when the display Mac may sleep (`Kind.rest`).
-        static let rest = Capabilities(rawValue: 4096)
+        // 4096 was used by the test version 1.8b1 (`rest`).
     }
 
     /// Peeking from the extending Mac's own keyboard and trackpad.
@@ -192,16 +188,6 @@ enum Wire {
     enum Power: UInt8 {
         case sleep = 0
         case wake = 1
-    }
-
-    /// Whether the extending Mac needs the display Mac's screen.
-    enum Rest: UInt8 {
-        /// Nobody is using it and nothing keeps its screen on: the display Mac may sleep.
-        case idle = 0
-        /// An app keeps the screen on, as for a video. A screen already off stays off.
-        case showing = 1
-        /// Someone is using it, with its own keyboard or mouse perhaps: the screen comes on.
-        case inUse = 2
     }
 
     /// Whether the MacBook will act on the iMac's keyboard and mouse.
@@ -287,6 +273,16 @@ struct SoundState: Codable, Equatable {
         default: return false
         }
     }
+
+    /// Whether a volume or mute sent to the display Mac should be set on its output now. Not if it
+    /// was meant for another output, as each has its own volume, and headphones can be plugged in
+    /// at any moment; nor just after the output changed, before the other Mac has caught up.
+    /// Versions before 1.8 don't say which output they mean.
+    func isMeant(for current: String?, switchedAgo: Double?) -> Bool {
+        guard let output else { return true }
+        return output == current && switchedAgo ?? .infinity >= Self.switchTakes
+    }
+    static let switchTakes = 1.0
 
     /// What this Mac's volume and the display Mac's, until now one on top of the other, come to
     /// as a single one: never louder than the two were together.

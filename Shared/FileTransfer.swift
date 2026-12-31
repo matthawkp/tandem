@@ -35,6 +35,8 @@ final class FileSender {
 
     /// An item has gone, or couldn't be sent: its name and whether it went. On the main queue.
     var onSent: (String, Bool) -> Void = { _, _ in }
+    /// Items still to go. Main queue.
+    private(set) var unsent = 0
 
     private let queue = DispatchQueue(label: "files", qos: .utility)
     private struct Item {
@@ -48,6 +50,7 @@ final class FileSender {
     private var busy = false
 
     func send(_ urls: [URL], at point: CGPoint, over channel: MessageChannel) {
+        unsent += urls.count
         queue.async {
             self.pending += urls.map { Item(url: $0, point: point, channel: channel) }
             self.next()
@@ -73,7 +76,10 @@ final class FileSender {
         let finish = { (sent: Bool) in
             self.queue.async {
                 try? FileManager.default.removeItem(at: work)
-                DispatchQueue.main.async { self.onSent(url.lastPathComponent, sent) }
+                DispatchQueue.main.async {
+                    self.unsent -= 1
+                    self.onSent(url.lastPathComponent, sent)
+                }
                 self.busy = false
                 self.next()
             }

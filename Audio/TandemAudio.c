@@ -12,6 +12,7 @@
 // 48 kHz, stereo, 32-bit float. No state outside this file; nothing is saved between runs but
 // the volume, which coreaudiod keeps itself through the host's storage.
 
+#include <CoreAudio/AudioHardware.h>
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
@@ -138,9 +139,15 @@ static void Notify(AudioObjectID object, AudioObjectPropertySelector selector, A
     if (gHost) gHost->PropertiesChanged(gHost, object, 1, &address);
 }
 
+/// Says that the name has changed, and that the device has: macOS's Sound menu listens only for the
+/// second, and would otherwise go on showing the old name.
 static void NotifyOutputName(void *context) {
     (void)context;
-    Notify(kObject_Output, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal);
+    const AudioObjectPropertyAddress changed[] = {
+        { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        { kAudioDevicePropertyDeviceHasChanged, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+    };
+    if (gHost) gHost->PropertiesChanged(gHost, kObject_Output, 2, changed);
 }
 
 #pragma mark Plug-in interface

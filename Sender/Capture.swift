@@ -52,6 +52,16 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     @discardableResult
     func start(displayID: CGDirectDisplayID, width: Int, height: Int, showsCursor: Bool = true) async throws -> Bool {
         let (old, number) = supersede()
+        do {
+            return try await start(number, replacing: old, displayID, width, height, showsCursor)
+        } catch {
+            guard isLatest(number) else { return false }
+            throw error
+        }
+    }
+
+    private func start(_ number: Int, replacing old: SCStream?, _ displayID: CGDirectDisplayID, _ width: Int, _ height: Int,
+                       _ showsCursor: Bool) async throws -> Bool {
         try? await old?.stopCapture()
         let display = try await Capture.findDisplay(displayID)
         guard isLatest(number) else { return false }

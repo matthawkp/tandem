@@ -199,11 +199,21 @@ final class PeekSession {
     }
 
     /// The settings button in the corner was clicked: the bubble closes, and this Mac's keyboard
-    /// and mouse stay its own, for the settings menu, until the picture is clicked again.
-    func closeForSettings() {
-        guard phase.showsSettings else { return }
+    /// and mouse are its own for the settings menu. True if they were controlling the other Mac
+    /// before, and should again after (`carryOn`).
+    func closeForSettings() -> Bool {
+        guard phase.showsSettings, case .open(let origin, _) = phase else { return false }
         log("peek: closed for this Mac's settings")
         close(tellingMac: false, resumes: false)
+        return origin == .here(resumes: true)
+    }
+
+    /// Control of the other Mac, lent for a while, carries on from where this Mac's pointer is.
+    func carryOn() {
+        guard phase == .closed, isStreaming() else { return }
+        input.takeBack()
+        sendPointerPosition()
+        setCursorHidden(true)
     }
 
     /// `resumes`: control lent from the other Mac carries on, unless the picture has stopped.
